@@ -374,16 +374,17 @@ function renderResult() {
   const status = {
     ok: ['Kein bekannter Konflikt', `Verbote für Zugmaschinen, Gewicht, Achslast und Maße sind abgeglichen mit ${source}.`],
     unchecked: ['Beschränkungen nicht geprüft', 'Der Datenserver antwortet nicht. Kraftfahrstraßen sind ausgeschlossen, Verbote für Zugmaschinen, Gewichte und Maße aber nicht vollständig geprüft.'],
-    blocked: ['Keine zulässige Route gefunden', 'Diese Strecke verletzt die unten genannten Beschränkungen. Sie wird nur zur Ansicht gezeigt.'],
+    check: [r.violations.length === 1 ? 'Route mit 1 fraglichen Stelle' : `Route mit ${r.violations.length} fraglichen Stellen`,
+      (r.partial ? 'Die Suche wurde vorzeitig beendet, vielleicht gibt es noch eine bessere Route. ' : 'Einen Weg ohne diese Stellen habe ich nicht gefunden. ') + 'Laut Kartendaten passt dein Gespann dort nicht. Die Daten können falsch oder veraltet sein, vor Ort gilt das Schild.' + (r.violations.some((v) => v.bridge) ? ' Über eine Brücke nur fahren, wenn dort kein kleineres Gewicht steht als deines.' : '')],
   }[r.status];
-  const blocked = r.status === 'blocked';
-  const act = (label, fn, cls = '') => el('button', { type: 'button', className: cls, textContent: label, disabled: blocked, onclick: fn });
+  const doubt = r.status === 'check', notes = r.warnings.filter((w) => !w.check);
+  const act = (label, fn, cls = '') => el('button', { type: 'button', className: cls, textContent: label, onclick: fn });
   $('result').replaceChildren(
     el('p', { className: 'totals' }, de(r.length / 1000) + ' km', el('small', { textContent: 'ca. ' + duration(r.time) })),
-    el('div', { className: 'status ' + r.status }, el('b', { textContent: status[0] }), status[1]),
+    el('div', { className: 'status ' + (doubt ? 'doubt' : r.status) }, el('b', { textContent: status[0] }), status[1]),
     el('p', { className: 'note', id: 'coverage', hidden: true }),
-    ...(r.status === 'unchecked' || r.sevas === 'failed' ? [el('button', { type: 'button', textContent: 'Erneut prüfen', onclick: plan })] : []),
-    ...(blocked ? [el('ul', { className: 'finds' }, ...r.violations.map((v) => finding(v, true)))] : []),
+    ...(r.status === 'unchecked' || r.partial || r.sevas === 'failed' ? [el('button', { type: 'button', textContent: r.partial ? 'Noch einmal suchen' : 'Erneut prüfen', onclick: plan })] : []),
+    ...(doubt ? [el('ul', { className: 'finds' }, ...r.violations.map((v) => finding(v, true)))] : []),
     el('div', {}, el('div', { className: 'mix' }, ...Object.entries(r.stats).filter(([, m]) => m > 0).map(([k, m]) => { const i = el('i'); i.style.cssText = `flex:${m};background:${COLORS[k]}`; return i; })),
       el('p', { className: 'legend' }, ...Object.entries(r.stats).filter(([, m]) => m >= 50).map(([k, m]) => { const i = el('i'); i.style.background = COLORS[k]; return el('span', {}, i, `${LABELS[k]} ${de(m / 1000)} km`); }))),
     el('div', { className: 'actions' },
@@ -391,10 +392,10 @@ function renderResult() {
       act('Google Maps', openGoogle), act('Probefahrt', () => startNav(true)),
       act('GPX speichern', () => download(toGPX(r, routeName()), fileName('gpx'), 'application/gpx+xml')),
       act('KML speichern', () => download(toKML(r, routeName()), fileName('kml'), 'application/vnd.google-earth.kml+xml'))),
-    ...(r.warnings.length ? [el('h3', { textContent: `Unterwegs beachten (${r.warnings.length})` }), el('ul', { className: 'finds' }, ...r.warnings.map((w) => item('warn', '!', w.title, w.text, w.s, w.at)))] : []),
+    ...(notes.length ? [el('h3', { textContent: `Unterwegs beachten (${notes.length})` }), el('ul', { className: 'finds' }, ...notes.map((w) => item('warn', '!', w.title, w.text, w.s, w.at)))] : []),
     ...(unique.length ? [el('h3', { textContent: `Umfahren (${unique.length})` }), el('ul', { className: 'finds' }, ...unique.map((v) => finding(v, false)))] : []),
   );
-  $('result').hidden = false; $('share').hidden = blocked;
+  $('result').hidden = false; $('share').hidden = false;
   showCoverage(r);
 }
 
@@ -478,9 +479,8 @@ async function reroute(p) {
     if (dist(p, goal) < 40) return;
     const r = await planRoute({ points: [p, ...rest, goal], vehicle: old.vehicle, options: { ...old.options, departure: null } });
     if (navigator_ !== nav) return;
-    if (r.status === 'blocked') { nav.say('Von hier gibt es keine zulässige Route. Bitte zur bisherigen Route zurückkehren.'); $('navText').textContent = 'Keine zulässige Route von hier. Bitte zurück zur bisherigen Route.'; return; }
     route = r; nav.setRoute(r); drawRoute(); renderResult();
-    nav.say(r.status === 'unchecked' ? 'Neue Route. Achtung, Gewichte und Höhen sind nicht geprüft.' : 'Neue Route berechnet.');
+    nav.say(r.status === 'check' ? 'Neue Route mit fraglicher Stelle. Bitte auf die Schilder achten.' : r.status === 'unchecked' ? 'Neue Route. Achtung, Gewichte und Höhen sind nicht geprüft.' : 'Neue Route berechnet.');
     if (r.status === 'unchecked') toast('Ersatzroute ohne Prüfung von Gewicht und Maßen.');
   } catch (e) { console.error(e); if (navigator_ === nav) $('navText').textContent = 'Neuberechnung fehlgeschlagen. Bitte zur Route zurückkehren.'; } finally {
     rerouting = false; nav.off = -25; // nächster Versuch erst nach etwa 30 Sekunden

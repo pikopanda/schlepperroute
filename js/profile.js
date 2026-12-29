@@ -12,12 +12,13 @@ const COST = {
   g4: [4, 2.6, 1.8], g5: [7, 4.5, 3], g0: [2.5, 1.7, 1.3],
 };
 
-export function buildProfile({ preference = 1, maxGrade = 3, allowDestination = false, allowPrivate = false }) {
+export function buildProfile({ preference = 1, maxGrade = 3, allowDestination = false, allowPrivate = false, relaxed = false }) {
   const c = (k) => COST[k][preference];
   // Zu schlechte Wege bleiben extrem teuer statt verboten: Sonst wäre das Feld am Ende nicht erreichbar.
   const g = (n) => (n > maxGrade ? 40 : c('g' + n));
   const dest = allowDestination ? 1.2 : 60; // Durchfahrt prüft zusätzlich checkRoute
-  const priv = allowPrivate ? 1.5 : 10000;
+  const priv = allowPrivate ? 1.5 : relaxed ? 100 : 10000;
+  const shut = relaxed ? 100 : 10000, node = relaxed ? 5000 : 1000000; // relaxed: Notlösung, wenn sonst gar kein Weg bleibt
 
   return `# Schlepperroute - landwirtschaftlicher Verkehr
 ---context:global
@@ -72,7 +73,7 @@ assign accfactor =
   switch equal acc 1 1
   switch equal acc 2 ${dest}
   switch equal acc 3 ${priv}
-  10000
+  ${shut}
 
 assign isbadoneway = if reversedirection=yes then ( if oneway= then junction=roundabout else oneway=yes|true|1 ) else oneway=-1
 assign isgoodoneway = if reversedirection=yes then oneway=-1 else if oneway= then junction=roundabout else oneway=yes|true|1
@@ -154,10 +155,10 @@ assign nodeagri =
 
 assign initialcost =
   switch nodeagri 0
-  switch motor_vehicle=no|private 1000000
-  switch vehicle=no|private 1000000
+  switch motor_vehicle=no|private ${node}
+  switch vehicle=no|private ${node}
   switch barrier=bollard|block|cycle_barrier|stile|kissing_gate|turnstile|chain|debris|log|jersey_barrier|height_restrictor|horse_stile|full-height_turnstile|motorcycle_barrier|bus_trap|fallen_tree|guard_rail|fence|wall|ditch|hedge|windfall|tree 1000000
-  switch access=no|private ( switch barrier=gate|lift_gate|swing_gate|sliding_gate ${allowPrivate ? 200 : 1000000} 0 )
+  switch access=no|private ( switch barrier=gate|lift_gate|swing_gate|sliding_gate ${allowPrivate ? 200 : node} 0 )
   switch barrier=gate|lift_gate|swing_gate|sliding_gate|hampshire_gate 200
   switch highway=traffic_signals 40
   0

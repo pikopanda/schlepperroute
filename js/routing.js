@@ -7,14 +7,28 @@ const BROUTER = 'https://brouter.de/brouter';
 const MAX_ROUNDS = 25;
 const MAX_NOGOS = 220; // darüber wird die Anfrage-URL zu lang
 const MAX_SPAN = 150000;
+const MAX_TIME = 75000; // danach wird die beste bisher gefundene Route genommen
 
 const profileIds = new Map();
 const splitForestry = false; // auf true setzen, sobald brouter.de lookups.dat 11.3 oder neuer nutzt
 
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Der öffentliche Server bricht unter Last Anfragen ab oder bittet um Geduld: kurz warten und wiederholen. */
+async function patient(url, init, timeout) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
+    const text = await res.text(), head = text.slice(0, 300);
+    const later = /retry later|too many/i.test(head) || res.status === 429;
+    if (!later && !/watchdog|timeout/i.test(head) && ![502, 503, 504].includes(res.status)) return text;
+    if (attempt < 3) await pause((later ? 5000 : 1500) * (attempt + 1));
+  }
+  throw new Error('Der Routing-Server ist gerade überlastet. Bitte in einer Minute erneut versuchen.');
+}
+
 async function uploadProfile(options) {
   const text = buildProfile(options);
   if (profileIds.has(text)) return profileIds.get(text);
-  const post = async (body) => (await fetch(BROUTER + '/profile', { method: 'POST', body, signal: AbortSignal.timeout(30000) })).json();
+  const post = async (body) => JSON.parse(await patient(BROUTER + '/profile', { method: 'POST', body }, 30000));
   // Je nach Serverstand ist "forestry" ein eigener Wert oder steckt schon in "agricultural".
   // Neue Server trennen die Werte, der aktuelle nicht. Die Variante für den aktuellen Serverstand zuerst versuchen.
   const merged = text.replaceAll('|forestry', '');
@@ -34,17 +48,9 @@ async function requestRoute(points, profile, nogos) {
     profile, alternativeidx: '0', format: 'geojson', timode: '2',
   });
   if (nogos.length) q.set('nogos', nogos.map(({ p, r = 3 }) => p[0].toFixed(6) + ',' + p[1].toFixed(6) + ',' + r).join('|'));
-  let text = '', busy = true;
-  // Der öffentliche Server bricht unter Last Anfragen ab: kurz warten und wiederholen.
-  for (let attempt = 0; busy && attempt < 4; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
-    const res = await fetch(BROUTER + '?' + q, { signal: AbortSignal.timeout(60000) });
-    text = await res.text();
-    busy = /watchdog|timeout|too many/i.test(text.slice(0, 300)) || [429, 502, 503, 504].includes(res.status);
-  }
-  if (busy) throw new Error('Der Routing-Server ist gerade überlastet. Bitte in einer Minute erneut versuchen.');
+  const text = await patient(BROUTER + '?' + q, {}, 60000);
   if (!text.trimStart().startsWith('{')) {
-    if (/island|no track|not mapped|not found|no route/i.test(text)) throw new NoRouteError(text.trim());
+    if (/island|no track|not mapped|not found|no route|restricted area/i.test(text)) throw new NoRouteError(text.trim());
     throw new Error('Routing-Server: ' + (text.trim().slice(0, 160) || 'keine Antwort'));
   }
   return JSON.parse(text).features[0];
@@ -135,17 +141,20 @@ export function advisories(route, restrictions, vehicle, maxGrade) {
   return out.filter((o, i) => !out.slice(0, i).some((p) => p.title === o.title && Math.abs(o.s - p.s) < 60));
 }
 
-function bboxOf(points, padMin = 0.03) {
+function bboxOf(points, padMin = 0.03, share = 0.15) {
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
   let [w, e, s, n] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const px = Math.max(padMin * 1.5, (e - w) * 0.2), py = Math.max(padMin, (n - s) * 0.2);
+  const px = Math.max(padMin * 1.5, (e - w) * share), py = Math.max(padMin, (n - s) * share);
   return [w - px, s - py, e + px, n + py];
 }
+
+/** Wie schwer wiegen die fraglichen Stellen? Kleiner ist besser. */
+const severity = (list) => list.reduce((sum, v) => sum + (v.kind === 'motorroad' ? 100 : v.bridge ? 30 : v.soft ? 3 : 10), 0);
 
 /**
  * Plant eine Route. Ergebnis: route.status
  *  'ok'        geprüft, kein bekannter Konflikt
- *  'blocked'   keine zulässige Route gefunden, Konflikte in route.violations
+ *  'check'     beste gefundene Route, fragliche Stellen in route.violations (route.partial: Suche vorzeitig beendet)
  *  'unchecked' Beschränkungen konnten nicht geladen werden
  */
 export async function planRoute({ points, vehicle, options, onProgress = () => {} }) {
@@ -158,24 +167,30 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
   const from = Math.max(Date.now(), options.departure ? new Date(options.departure).getTime() : 0);
   vehicle = { ...vehicle, time: [from, from + (span * 1.6 / (vehicle.vmax / 3.6 * 0.7)) * 1000] };
 
-  onProgress('Lade Verbote und Beschränkungen …');
-  const profileP = uploadProfile(options);
-  profileP.catch(() => {});
-  let bbox = bboxOf(points), items = null, loadError = null;
-  try { items = await loadRestrictions(bbox); } catch (e) { loadError = e; }
-  const profile = await profileP;
+  onProgress('Berechne Route …');
+  let profile = await uploadProfile(options), relaxed = false;
+  const started = Date.now();
+  // relevant: nur Einträge, die dieses Gespann überhaupt betreffen. Das spart in jeder Runde viel Rechenzeit.
+  let bbox = null, items = null, relevant = [], loadError = null;
 
   let nogos = (options.blocks || []).slice(0, 60).map((p) => ({ id: 'user', p, r: 12 })); // eigene Sperren des Nutzers
   const needed = new Set(); // Anliegerstraßen, ohne die ein Punkt nicht erreichbar ist
   const avoided = new Map(), forced = new Set(); // forced: Weg direkt an Start/Ziel, nicht vermeidbar
   const block = (it, segs, max) => nogos.push(...blockPoints(it, segs, max).map((p) => ({ id: it.id, p })));
-  let route = null, violations = [], exhausted = false;
+  const tries = new Map(); // wie oft derselbe Verstoß trotz Sperre wieder auftauchte
+  let route = null, violations = [], best = null, partial = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     onProgress(round ? `Weiche Beschränkungen aus … (Versuch ${round + 1})` : 'Berechne Route …');
     let feature;
     try {
       feature = await requestRoute(points, profile, nogos);
     } catch (e) {
+      if (e instanceof NoRouteError && !route && !relaxed) {
+        // Oft nur eine zu strenge Angabe in der Karte: verbotene Wege sehr teuer statt unmöglich machen und fragliche Stellen melden.
+        relaxed = true;
+        profile = await uploadProfile({ ...options, relaxed });
+        continue;
+      }
       if (e instanceof NoRouteError && route) {
         const soft = new Set([...avoided].filter(([id, v]) => v?.soft && !needed.has(id)).map(([id]) => id));
         if (soft.size) {
@@ -185,39 +200,52 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
         }
         // Oft liegt der Start selbst an einem gesperrten Weg: schrittweise nur die Sperren nahe Start und Ziel
         // wieder zulassen und den Rest weiter meiden. So bleiben nur die wirklich unvermeidbaren Verstöße übrig.
-        const blocked = items.filter((it) => !forced.has(it.id) && nogos.some((n) => n.id === it.id));
+        const blocked = relevant.filter((it) => !forced.has(it.id) && nogos.some((n) => n.id === it.id));
         let atEnd = [];
         for (const radius of [60, 200, 500, 1500]) {
           atEnd = blocked.filter((it) => points.some((p) => it.coords.some((c) => dist(c, p) < radius)
             || (it.coords.length > 1 && (new LineIndex(it.coords).nearest(p)?.d ?? 1e9) < radius)));
           if (atEnd.length) break;
         }
-        if (!atEnd.length) { exhausted = true; break; }
+        if (!atEnd.length) break;
         atEnd.forEach((it) => forced.add(it.id));
         nogos = nogos.filter((n) => !forced.has(n.id));
         continue;
       }
-      if (e instanceof NoRouteError) throw new Error(options.blocks?.length ? 'Kein zulässiger Weg gefunden. Prüfe deine eigenen Sperren auf der Karte.' : 'Für landwirtschaftliche Fahrzeuge wurde kein zulässiger Weg gefunden. Setze Start oder Ziel direkt auf eine Straße oder erlaube Anlieger- oder Privatwege.');
+      if (e instanceof NoRouteError) throw new Error(options.blocks?.length ? 'Kein Weg gefunden. Prüfe deine eigenen Sperren auf der Karte.' : 'Start oder Ziel ist in der Karte nicht mit dem Straßennetz verbunden. Setze den Punkt direkt auf eine Straße.');
+      if (best) { partial = true; break; } // Server ausgefallen: lieber die beste bisherige Route als gar keine
       throw e;
     }
     route = toRoute(feature, vehicle.vmax);
-    if (!items) break;
-    const need = bboxOf(route.coords, 0.002);
-    if (need[0] < bbox[0] || need[1] < bbox[1] || need[2] > bbox[2] || need[3] > bbox[3]) {
-      bbox = [Math.min(need[0], bbox[0]) - 0.02, Math.min(need[1], bbox[1]) - 0.02, Math.max(need[2], bbox[2]) + 0.02, Math.max(need[3], bbox[3]) + 0.02];
-      onProgress('Lade weitere Beschränkungen …');
+    // Erst die Route, dann die Verbote: So passt der Ausschnitt gleich beim ersten Mal und muss selten nachgeladen werden.
+    const need = bboxOf(route.coords, 0.002, 0);
+    if (!bbox || need[0] < bbox[0] || need[1] < bbox[1] || need[2] > bbox[2] || need[3] > bbox[3]) {
+      const wide = bboxOf([...points, ...route.coords]);
+      onProgress(bbox ? 'Lade weitere Beschränkungen …' : 'Lade Verbote und Beschränkungen …');
+      bbox = bbox ? [Math.min(wide[0], bbox[0]), Math.min(wide[1], bbox[1]), Math.max(wide[2], bbox[2]), Math.max(wide[3], bbox[3])] : wide;
       try { items = await loadRestrictions(bbox); } catch (e) { items = null; loadError = e; break; }
+      relevant = items.filter((it) => conflicts(it.tags, vehicle).length);
     }
-    route.found = checkRoute(items, route.index, vehicle, points, options.allowDestination, needed);
+    route.found = checkRoute(relevant, route.index, vehicle, points, options.allowDestination, needed);
     violations = route.found.filter((f) => f.level === 'block');
+    route.violations = violations;
+    if (!best || severity(violations) < severity(best.violations)) best = route;
     if (violations.every((v) => forced.has(v.item.id))) break;
-    if (nogos.length >= MAX_NOGOS || round === MAX_ROUNDS - 1) { exhausted = true; break; }
+    if (Date.now() - started > MAX_TIME) { partial = true; break; }
+    if (nogos.length >= MAX_NOGOS || round === MAX_ROUNDS - 1) break;
+    let progress = false;
     for (const v of violations) {
       if (forced.has(v.item.id)) continue;
+      const n = tries.get(v.item.id) || 0;
+      tries.set(v.item.id, n + 1);
+      // Dieselbe Sperre noch einmal zu setzen ändert nichts: einmal größer versuchen, danach aufgeben.
+      if (n > 1) continue;
+      progress = true;
+      if (n) { nogos.push(...blockPoints(v.item, v.segs).map((p) => ({ id: v.item.id, p, r: 10 }))); continue; }
       if (!avoided.has(v.item.id)) avoided.set(v.item.id, v);
       block(v.item, v.segs);
       // Benachbarte, ebenfalls unzulässige Wege gleich mitsperren, das spart Durchläufe.
-      for (const it of items) {
+      for (const it of relevant) {
         if (avoided.has(it.id) || nogos.length > MAX_NOGOS - 20) continue;
         if (dist(it.coords[0], v.at) < 400 && conflicts(it.tags, vehicle).some((c) => c.level === 'block')) {
           avoided.set(it.id, null);
@@ -225,20 +253,24 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
         }
       }
     }
+    if (!progress) break;
     nogos.length = Math.min(nogos.length, MAX_NOGOS);
   }
 
+  if (items && best) { route = best; violations = best.violations; }
   const active = new Set(violations.map((v) => v.item.id));
   route.points = points;
   route.vehicle = vehicle;
   route.options = options;
   route.restrictions = items;
-  route.status = !items ? 'unchecked' : violations.length || exhausted ? 'blocked' : 'ok';
+  route.status = !items ? 'unchecked' : violations.length ? 'check' : 'ok';
+  route.partial = partial && violations.length > 0;
   route.loadError = loadError?.message;
   route.violations = dedupe(violations);
   route.sevas = items?.sevas;
   route.avoided = [...avoided.values()].filter((v) => v && !active.has(v.item.id) && !needed.has(v.item.id));
   route.warnings = [
+    ...route.violations.map((v) => ({ ...v, check: true, title: 'Schild prüfen: ' + (v.name || (v.bridge ? 'Brücke' : v.sign)) })),
     ...dedupe((route.found || []).filter((f) => f.level === 'warn')).map((f) => ({ ...f, title: f.name || 'Hinweis' })),
     ...advisories(route, items, vehicle, options.maxGrade),
   ].sort((a, b) => a.s - b.s);

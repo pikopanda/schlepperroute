@@ -1,6 +1,6 @@
 // Lädt Gewichts-, Achslast- und Maßbeschränkungen aus OpenStreetMap (Overpass)
 // und vergleicht sie mit dem Gespann.
-import { dist, bearing, lerp } from './geo.js';
+import { dist, bearing, lerp, pointAt } from './geo.js';
 import { drivingBan, limitLevel, forDirection } from './rules.js';
 import { loadSevas } from './sevas.js';
 import { CORRECTIONS } from './corrections.js';
@@ -162,6 +162,11 @@ export function overlap(coords, index) {
     for (let k = 0; k < n; k++) {
       const p = lerp(a, b, (k + 0.5) / n);
       const hit = index.nearest(p, dir, 25);
+      // Biegt die Route an der Einmündung nur ab, liegt der Punkt vor oder hinter ihr statt neben ihr: nicht befahren.
+      if (hit && hit.d > 0.5) {
+        const off = bearing(pointAt(index.coords, index.cum, hit.s), p) - dir;
+        if (Math.abs(Math.cos((off * Math.PI) / 180)) > 0.7) continue;
+      }
       if (hit && hit.d < 3) {
         hits++; end = Math.max(end, hit.s);
         const turn = bearing(index.coords[hit.i], index.coords[hit.i + 1]) - dir;

@@ -46,19 +46,24 @@ export function toTags(p) {
 export async function loadSevas(bbox) {
   if (!inNRW(bbox)) return { state: 'outside', items: [] };
   const [w, s, e, n] = bbox.map((v) => v.toFixed(5));
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(`${SEVAS_URL}&BBOX=${s},${w},${n},${e},urn:ogc:def:crs:EPSG::4326`, { signal: AbortSignal.timeout(30000) });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const { features } = await res.json();
-      const items = [];
-      for (const f of features) {
-        const tags = toTags(f.properties);
-        if (!tags || !f.geometry) continue;
-        const lines = f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [f.geometry.coordinates];
-        lines.forEach((coords, i) => items.push({ id: `sevas/${f.properties.segment_id}/${i}`, tags, coords }));
-      }
-      return { state: features.length ? 'ok' : 'outside', items };
-    } catch (err) { if (attempt) { console.warn('SEVAS', err); return { state: 'failed', items: [] }; } }
-  }
+  const ctl = new AbortController(), signal = ctl.signal;
+  const ask = async () => {
+    const res = await fetch(`${SEVAS_URL}&BBOX=${s},${w},${n},${e},urn:ogc:def:crs:EPSG::4326`, { signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return (await res.json()).features;
+  };
+  const later = async (ms) => { await new Promise((r) => setTimeout(r, ms)); signal.throwIfAborted(); return ask(); };
+  const limit = setTimeout(() => ctl.abort(), 25000);
+  try {
+    // Hängt die erste Anfrage, läuft nach 6 s eine zweite daneben. Die erste gute Antwort zählt.
+    const features = await Promise.any([ask(), later(6000)]);
+    const items = [];
+    for (const f of features) {
+      const tags = toTags(f.properties);
+      if (!tags || !f.geometry) continue;
+      const lines = f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [f.geometry.coordinates];
+      lines.forEach((coords, i) => items.push({ id: `sevas/${f.properties.segment_id}/${i}`, tags, coords }));
+    }
+    return { state: features.length ? 'ok' : 'outside', items };
+  } catch (err) { console.warn('SEVAS', err); return { state: 'failed', items: [] }; } finally { clearTimeout(limit); ctl.abort(); }
 }
