@@ -85,6 +85,7 @@ details[open] > summary::before { rotate: 90deg; }
 .status b { display: block; }
 .status.ok { background: #dcefdf; }
 .status.unchecked { background: #fdefc0; }
+.status.doubt { background: #fdf0c4; }
 .status.blocked { background: #f9d9db; }
 .mix { display: flex; height: 14px; border-radius: 4px; overflow: hidden; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; }
