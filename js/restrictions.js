@@ -41,8 +41,23 @@ export function parseValue(raw) {
 const NO_ROAD = '^(footway|steps|corridor|pedestrian|construction|proposed|platform)$';
 const fmt = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
 
+const day = (iso) => new Date(iso).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', year: 'numeric' });
+/** Straßensperrung: Sie zählt nur, wenn sie in die Fahrzeit fällt. */
+function closed(tags, vehicle) {
+  const [begin, finish] = vehicle.time || [Date.now(), Date.now()];
+  const from = Date.parse(tags.closure_from || ''), to = Date.parse(tags.closure_to || '');
+  if (from > finish || to < begin) return [];
+  const live = tags.closure === 'yes', opened = Date.parse(tags.opening_date || '') < begin;
+  const until = to ? ` bis ${day(to)}` : !live && tags.opening_date && !opened ? ` bis etwa ${tags.opening_date}` : '';
+  return [{
+    kind: 'closure', sign: '', level: opened ? 'warn' : 'block',
+    text: live ? `Straße gesperrt${until} (aktuelle Meldung, TomTom)` : opened ? 'Laut OpenStreetMap Baustelle, sollte inzwischen fertig sein' : `Straße wegen Bauarbeiten gesperrt${until} (OpenStreetMap)`,
+  }];
+}
+
 /** Liefert alle Konflikte eines Objekts mit dem Fahrzeug. dir: Fahrtrichtung relativ zur Linie, null = beide betrachten. */
 export function conflicts(raw, vehicle, dir = null) {
+  if (raw.closure === 'yes' || raw.highway === 'construction') return closed(raw, vehicle);
   const out = [], tags = forDirection(raw, dir), official = tags.source === 'sevas';
   if (tags.motorroad === 'yes') {
     out.push({ kind: 'motorroad', sign: 'KFS', level: 'block', text: 'Kraftfahrstraße' });
@@ -86,6 +101,7 @@ way[highway][highway!~"${NO_ROAD}"][~"^(access|vehicle|motor_vehicle|motorcar|hg
 way[highway][highway!~"${NO_ROAD}"][~"^(access|vehicle|motor_vehicle|motorcar|hgv|agricultural|maxweight|maxweightrating|maxaxleload|maxheight|maxwidth|maxlength)(:(hgv|forward|backward|conditional))+$"~"."];
 way[highway][highway!~"${NO_ROAD}"][~"^traffic_sign(:forward|:backward)?$"~"(250|251|253|260|257-58)"];
 way[highway][motorroad=yes];
+way[highway=construction][construction!~"^(footway|cycleway|path|steps|pedestrian|platform|motorway|motorway_link)$"];
 way[highway][bicycle_road=yes];
 node[highway!=elevator][~"^(maxweight|maxaxleload|maxheight|maxheight:physical|maxwidth|maxwidth:physical|maxlength)$"~"^[0-9]"];);
 out tags geom;`;
@@ -146,7 +162,7 @@ export async function loadRestrictions(bbox) {
   return items;
 }
 /** Wie viele Meter eines Weges werden von der Route tatsächlich befahren? Reines Kreuzen zählt nicht. */
-export function overlap(coords, index) {
+export function overlap(coords, index, tol = 3) {
   if (coords.length === 1) {
     const hit = index.nearest(coords[0]);
     return hit && hit.d < 3 ? { length: 1, total: 1, s: hit.s, end: hit.s, dir: null, at: coords[0], segs: [] } : null;
@@ -167,7 +183,7 @@ export function overlap(coords, index) {
         const off = bearing(pointAt(index.coords, index.cum, hit.s), p) - dir;
         if (Math.abs(Math.cos((off * Math.PI) / 180)) > 0.7) continue;
       }
-      if (hit && hit.d < 3) {
+      if (hit && hit.d < tol) {
         hits++; end = Math.max(end, hit.s);
         const turn = bearing(index.coords[hit.i], index.coords[hit.i + 1]) - dir;
         along += Math.cos((turn * Math.PI) / 180) > 0 ? 1 : -1;
@@ -188,10 +204,10 @@ export function checkRoute(items, index, vehicle, endpoints = [], allowDestinati
   const found = [];
   for (const it of items) {
     if (!conflicts(it.tags, vehicle).length) continue;
-    const ov = overlap(it.coords, index);
-    if (!ov || ov.length < Math.min(10, ov.total * 0.5)) continue;
+    const ov = overlap(it.coords, index, it.tol);
+    if (!ov || ov.length < Math.min(it.tol ? 25 : 10, ov.total * 0.5)) continue;
     for (const c of conflicts(it.tags, vehicle, ov.dir)) {
-      found.push({ ...c, soft: c.level === 'destination', item: it, s: ov.s, end: ov.end, at: ov.at, segs: ov.segs, name: it.tags.name || it.tags.ref || '' });
+      found.push({ ...c, soft: c.level === 'destination', item: it, s: ov.s, end: ov.end, at: ov.at, segs: ov.segs, name: it.tags.name || it.tags.ref || (c.kind === 'closure' ? 'Baustelle' : '') });
     }
   }
   const soft = found.filter((f) => f.soft), total = index.cum[index.cum.length - 1], served = new Set();

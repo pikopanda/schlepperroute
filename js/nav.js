@@ -49,10 +49,8 @@ export class Navigator {
     this.onVisible = () => { if (document.visibilityState === 'visible') this.lockScreen(); };
     document.addEventListener('visibilitychange', this.onVisible);
     if (simulate) {
-      let s = 0;
       this.timer = setInterval(() => {
-        s += 22;
-        const p = pointAt(this.route.coords, this.route.cum, s);
+        const p = pointAt(this.route.coords, this.route.cum, this.s + 22);
         this.position(p, 8, null, 40 / 3.6);
       }, 400);
       return;
@@ -81,6 +79,7 @@ export class Navigator {
   position(p, accuracy = 10, heading = null, speed = null) {
     if (!this.active) return;
     const { route } = this;
+    this.last = p;
     // Fortschritt nur in einem Fenster um die letzte Stelle suchen, damit parallele Hin- und Rückwege nicht springen.
     const hit = this.locate(p);
     const tolerance = Math.max(35, Math.min(accuracy * 1.5, 80));

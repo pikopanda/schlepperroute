@@ -1,7 +1,8 @@
 // Routenberechnung: BRouter rechnet, restrictions.js prüft, bei Verstoß wird die Stelle gesperrt und neu gerechnet.
 import { buildProfile } from './profile.js';
-import { LineIndex, dist } from './geo.js';
+import { LineIndex, dist, bearing, pointAt } from './geo.js';
 import { loadRestrictions, checkRoute, blockPoints, conflicts, dedupe } from './restrictions.js';
+import { loadClosures } from './closures.js';
 
 const BROUTER = 'https://brouter.de/brouter';
 const MAX_ROUNDS = 25;
@@ -149,7 +150,7 @@ function bboxOf(points, padMin = 0.03, share = 0.15) {
 }
 
 /** Wie schwer wiegen die fraglichen Stellen? Kleiner ist besser. */
-const severity = (list) => list.reduce((sum, v) => sum + (v.kind === 'motorroad' ? 100 : v.bridge ? 30 : v.soft ? 3 : 10), 0);
+const severity = (list) => list.reduce((sum, v) => sum + (v.kind === 'motorroad' ? 100 : v.kind === 'closure' ? 40 : v.bridge ? 30 : v.soft ? 3 : 10), 0);
 
 /**
  * Plant eine Route. Ergebnis: route.status
@@ -171,7 +172,7 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
   let profile = await uploadProfile(options), relaxed = false;
   const started = Date.now();
   // relevant: nur Einträge, die dieses Gespann überhaupt betreffen. Das spart in jeder Runde viel Rechenzeit.
-  let bbox = null, items = null, relevant = [], loadError = null;
+  let bbox = null, items = null, relevant = [], loadError = null, closures = null;
 
   let nogos = (options.blocks || []).slice(0, 60).map((p) => ({ id: 'user', p, r: 12 })); // eigene Sperren des Nutzers
   const needed = new Set(); // Anliegerstraßen, ohne die ein Punkt nicht erreichbar ist
@@ -223,7 +224,10 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
       const wide = bboxOf([...points, ...route.coords]);
       onProgress(bbox ? 'Lade weitere Beschränkungen …' : 'Lade Verbote und Beschränkungen …');
       bbox = bbox ? [Math.min(wide[0], bbox[0]), Math.min(wide[1], bbox[1]), Math.max(wide[2], bbox[2]), Math.max(wide[3], bbox[3])] : wide;
+      const live = loadClosures(bbox, options.trafficKey);
       try { items = await loadRestrictions(bbox); } catch (e) { items = null; loadError = e; break; }
+      closures = await live;
+      items = Object.assign([...items, ...closures.items], { sevas: items.sevas });
       relevant = items.filter((it) => conflicts(it.tags, vehicle).length);
     }
     route.found = checkRoute(relevant, route.index, vehicle, points, options.allowDestination, needed);
@@ -239,15 +243,22 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
       const n = tries.get(v.item.id) || 0;
       tries.set(v.item.id, n + 1);
       // Dieselbe Sperre noch einmal zu setzen ändert nichts: einmal größer versuchen, danach aufgeben.
-      if (n > 1) continue;
+      if (n > (v.kind === 'closure' ? 4 : 1)) continue;
       progress = true;
+      if (v.kind === 'closure') {
+        // Die Meldung stammt oft aus einer anderen Karte: genau dort sperren, wo die Route die Sperrung befährt.
+        if (!avoided.has(v.item.id)) avoided.set(v.item.id, v);
+        const len = v.end - v.s;
+        for (const k of len > 600 ? [0.2, 0.5, 0.8] : [0.5]) nogos.push({ id: v.item.id, p: pointAt(route.coords, route.cum, v.s + len * k), r: 8 });
+        continue;
+      }
       if (n) { nogos.push(...blockPoints(v.item, v.segs).map((p) => ({ id: v.item.id, p, r: 10 }))); continue; }
       if (!avoided.has(v.item.id)) avoided.set(v.item.id, v);
       block(v.item, v.segs);
       // Benachbarte, ebenfalls unzulässige Wege gleich mitsperren, das spart Durchläufe.
       for (const it of relevant) {
         if (avoided.has(it.id) || nogos.length > MAX_NOGOS - 20) continue;
-        if (dist(it.coords[0], v.at) < 400 && conflicts(it.tags, vehicle).some((c) => c.level === 'block')) {
+        if (it.tags.closure !== 'yes' && dist(it.coords[0], v.at) < 400 && conflicts(it.tags, vehicle).some((c) => c.level === 'block')) {
           avoided.set(it.id, null);
           block(it, [], 2);
         }
@@ -268,11 +279,51 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
   route.loadError = loadError?.message;
   route.violations = dedupe(violations);
   route.sevas = items?.sevas;
+  route.closures = closures ? { state: closures.state, at: closures.at } : null;
+  route.knownIds = new Set((route.found || []).map((f) => f.item.id));
   route.avoided = [...avoided.values()].filter((v) => v && !active.has(v.item.id) && !needed.has(v.item.id));
   route.warnings = [
-    ...route.violations.map((v) => ({ ...v, check: true, title: 'Schild prüfen: ' + (v.name || (v.bridge ? 'Brücke' : v.sign)) })),
+    ...route.violations.map((v) => ({ ...v, check: true, title: v.kind === 'closure' ? 'Straßensperrung' : 'Schild prüfen: ' + (v.name || (v.bridge ? 'Brücke' : v.sign)) })),
     ...dedupe((route.found || []).filter((f) => f.level === 'warn')).map((f) => ({ ...f, title: f.name || 'Hinweis' })),
     ...advisories(route, items, vehicle, options.maxGrade),
   ].sort((a, b) => a.s - b.s);
   return route;
+}
+
+/**
+ * Schnelle Umleitung unterwegs: nur bis zu einem Punkt weiter vorn neu rechnen und die schon geprüfte Reststrecke anhängen.
+ * Die ganze Strecke neu zu rechnen dauert auf dem öffentlichen Server oft über 30 Sekunden.
+ * Liefert null, wenn das nicht sinnvoll geht. Dann muss die ganze Strecke gerechnet werden.
+ */
+export async function planDetour(o) {
+  return await detour(o, 4000) || await detour(o, 10000);
+}
+async function detour({ from, old, s, beyond = s, options }, ahead) {
+  const nextStop = Math.min(old.length, ...old.points.slice(1, -1).map((p) => old.index.nearest(p)?.s ?? 0).filter((x) => x > s));
+  const j = old.cum.findIndex((c) => c >= Math.max(s, beyond) + ahead);
+  if (j < 1 || j > old.coords.length - 3 || old.cum[j] > nextStop - 1000 || old.cum[j] - s > 20000) return null;
+  const d = await planRoute({ points: [from, old.coords[j]], vehicle: old.vehicle, options });
+  const n = d.coords.length, a = bearing(pointAt(d.coords, d.cum, d.length - 25), d.coords[n - 1]);
+  const turn = Math.abs(((a - bearing(old.coords[j], pointAt(old.coords, old.cum, old.cum[j] + 25)) + 540) % 360) - 180);
+  // Kommt der Umweg quer oder von hinten an, müsste man dort wenden.
+  if (d.status !== 'ok' || turn > 40 || dist(d.coords[n - 1], old.coords[j]) > 10 || d.length > (old.cum[j] - s) * 2 + 3000) return null;
+
+  const coords = [...d.coords, ...old.coords.slice(j + 1)], index = new LineIndex(coords), { cum } = index;
+  const ds = cum[n - 1] - old.cum[j], di = n - 1 - j;
+  const later = (list) => list.filter((x) => x.s > old.cum[j]).map((x) => ({ ...x, s: x.s + ds, ...(x.end == null ? {} : { end: x.end + ds }) }));
+  const sections = [...d.sections, ...old.sections.filter((x) => x.to > j).map((x) => ({ ...x, from: Math.max(x.from, j) + di, to: x.to + di }))];
+  const stats = { feld: 0, neben: 0, land: 0, bund: 0 };
+  let time = 0;
+  for (const x of sections) { x.length = cum[x.to] - cum[x.from]; stats[x.cat] += x.length; time += x.length / (x.speed / 3.6); }
+  const violations = later(old.violations);
+  return {
+    ...old, coords, cum, index, sections, stats, time, length: cum[cum.length - 1], options, violations,
+    nodes: [...d.nodes, ...later(old.nodes)],
+    hints: [...d.hints.filter((h) => h.s < d.length - 15), ...later(old.hints)],
+    warnings: [...d.warnings, ...later(old.warnings)], found: [...d.found, ...later(old.found || [])],
+    avoided: [...new Map([...old.avoided, ...d.avoided].map((v) => [v.item.id, v])).values()],
+    knownIds: new Set([...old.knownIds, ...d.knownIds]), closures: d.closures,
+    status: old.status === 'unchecked' ? 'unchecked' : violations.length ? 'check' : 'ok',
+    points: [from, ...old.points.slice(1, -1).filter((p) => (old.index.nearest(p)?.s ?? 0) > s), old.points[old.points.length - 1]],
+  };
 }

@@ -1,8 +1,9 @@
-import { planRoute } from './routing.js';
-import { conflicts } from './restrictions.js';
+import { planRoute, planDetour } from './routing.js';
+import { conflicts, checkRoute } from './restrictions.js';
+import { loadClosures } from './closures.js';
 import { toGPX, toKML, download, planGoogle, nextStage } from './exports.js';
 import { Navigator, describe, roundDist } from './nav.js';
-import { dist, LineIndex } from './geo.js';
+import { dist, LineIndex, pointAt } from './geo.js';
 import { coverage } from './coverage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -54,6 +55,11 @@ function restore(data) {
 try { restore(JSON.parse(localStorage.getItem('schlepperroute') || '{}')); } catch { /* unlesbar: Standardwerte */ }
 const save = () => { try { localStorage.setItem('schlepperroute', JSON.stringify(state)); } catch { /* privater Modus */ } };
 
+// Der TomTom-Schlüssel bleibt nur auf diesem Gerät und kommt bewusst nicht in geteilte Links.
+const KEY = 'schlepperroute-tomtom';
+let trafficKey = '';
+try { trafficKey = localStorage.getItem(KEY) || ''; } catch { /* privater Modus */ }
+
 const b64 = {
   enc: (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
   dec: (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))),
@@ -89,7 +95,11 @@ const map = new maplibregl.Map({
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 map.addControl(new maplibregl.ScaleControl(), 'bottom-right');
-window.schlepper = { map, state, get route() { return route; } }; // für Fehlersuche
+// Eigener Standort: Punkt auf der Karte, der laufend mitwandert.
+const live = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true, maximumAge: 2000 }, trackUserLocation: true, showUserHeading: true, fitBoundsOptions: { maxZoom: 15 } });
+map.addControl(live, 'top-right');
+live.on('error', (e) => { if (!navigator_) toast(e.code === 1 ? 'Standortfreigabe fehlt. Bitte im Browser erlauben.' : 'Standort nicht verfügbar.'); });
+window.schlepper = { map, state, get route() { return route; }, get nav() { return navigator_; }, checkAhead: () => checkAhead() }; // für Fehlersuche
 
 const fc = (features = []) => ({ type: 'FeatureCollection', features });
 const line = (coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates } });
@@ -314,6 +324,12 @@ const option = (key, val) => { state.options[key] = val; save(); const had = rou
 $('pref').onchange = (e) => option('preference', +e.target.value);
 $('grade').onchange = (e) => option('maxGrade', +e.target.value);
 $('depart').onchange = () => { const had = route; invalidate(); if (had) plan(); };
+$('trafficKey').value = trafficKey;
+$('trafficKey').onchange = (e) => {
+  trafficKey = e.target.value.trim();
+  try { if (trafficKey) localStorage.setItem(KEY, trafficKey); else localStorage.removeItem(KEY); } catch { /* privater Modus */ }
+  const had = route; invalidate(); if (had) plan();
+};
 $('dest').onchange = (e) => option('allowDestination', e.target.checked);
 $('priv').onchange = (e) => option('allowPrivate', e.target.checked);
 
@@ -326,7 +342,7 @@ async function plan() {
   const id = planId;
   $('go').disabled = true; $('progress').hidden = false;
   try {
-    const r = await planRoute({ points: stops.map((s) => s.p), vehicle: { ...vehicle() }, options: { ...state.options, blocks: state.blocks, departure: $('depart').value }, onProgress: (t) => { if (id === planId) $('progress').textContent = t; } });
+    const r = await planRoute({ points: stops.map((s) => s.p), vehicle: { ...vehicle() }, options: { ...state.options, blocks: state.blocks, departure: $('depart').value, trafficKey }, onProgress: (t) => { if (id === planId) $('progress').textContent = t; } });
     if (id !== planId) return; // Eingaben wurden inzwischen geändert
     route = r;
     renderResult(); await drawRoute();
@@ -375,13 +391,19 @@ function renderResult() {
     ok: ['Kein bekannter Konflikt', `Verbote für Zugmaschinen, Gewicht, Achslast und Maße sind abgeglichen mit ${source}.`],
     unchecked: ['Beschränkungen nicht geprüft', 'Der Datenserver antwortet nicht. Kraftfahrstraßen sind ausgeschlossen, Verbote für Zugmaschinen, Gewichte und Maße aber nicht vollständig geprüft.'],
     check: [r.violations.length === 1 ? 'Route mit 1 fraglichen Stelle' : `Route mit ${r.violations.length} fraglichen Stellen`,
-      (r.partial ? 'Die Suche wurde vorzeitig beendet, vielleicht gibt es noch eine bessere Route. ' : 'Einen Weg ohne diese Stellen habe ich nicht gefunden. ') + 'Laut Kartendaten passt dein Gespann dort nicht. Die Daten können falsch oder veraltet sein, vor Ort gilt das Schild.' + (r.violations.some((v) => v.bridge) ? ' Über eine Brücke nur fahren, wenn dort kein kleineres Gewicht steht als deines.' : '')],
+      (r.partial ? 'Die Suche wurde vorzeitig beendet, vielleicht gibt es noch eine bessere Route. ' : 'Einen Weg ohne diese Stellen habe ich nicht gefunden. ') + 'Laut Kartendaten passt dein Gespann dort nicht. Die Daten können falsch oder veraltet sein, vor Ort gilt das Schild.' + (r.violations.some((v) => v.bridge) ? ' Über eine Brücke nur fahren, wenn dort kein kleineres Gewicht steht als deines.' : '') + (r.violations.some((v) => v.kind === 'closure') ? ' Eine gesperrte Straße ließ sich nicht umfahren, erkundige dich vorher.' : '')],
   }[r.status];
+  const clock = r.closures?.at ? new Date(r.closures.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '';
+  const roads = { ok: `Straßensperrungen: Stand ${clock}, TomTom und OpenStreetMap.`,
+    badkey: 'Aktuelle Sperrungen fehlen: TomTom hat den Schlüssel abgelehnt. Bitte unter „Weitere Vorgaben“ prüfen.',
+    limit: 'Aktuelle Sperrungen fehlen: Das TomTom-Kontingent ist aufgebraucht.',
+    failed: 'Aktuelle Sperrungen fehlen: TomTom antwortet nicht.' }[r.closures?.state] || 'Straßensperrungen: nur Baustellen aus OpenStreetMap. Für aktuelle Meldungen unter „Weitere Vorgaben“ einen kostenlosen TomTom-Schlüssel eintragen.';
   const doubt = r.status === 'check', notes = r.warnings.filter((w) => !w.check);
   const act = (label, fn, cls = '') => el('button', { type: 'button', className: cls, textContent: label, onclick: fn });
   $('result').replaceChildren(
     el('p', { className: 'totals' }, de(r.length / 1000) + ' km', el('small', { textContent: 'ca. ' + duration(r.time) })),
     el('div', { className: 'status ' + (doubt ? 'doubt' : r.status) }, el('b', { textContent: status[0] }), status[1]),
+    el('p', { className: 'note', textContent: roads }),
     el('p', { className: 'note', id: 'coverage', hidden: true }),
     ...(r.status === 'unchecked' || r.partial || r.sevas === 'failed' ? [el('button', { type: 'button', textContent: r.partial ? 'Noch einmal suchen' : 'Erneut prüfen', onclick: plan })] : []),
     ...(doubt ? [el('ul', { className: 'finds' }, ...r.violations.map((v) => finding(v, true)))] : []),
@@ -430,7 +452,7 @@ async function openGoogle() {
         el('button', { type: 'button', textContent: `In ${stages} Etappen mit Prüfhalt fahren`, onclick: () => startTrip(r, g.points) }),
         el('p', { className: 'note', textContent: 'Jede Etappe hat eigene, dichtere Zwischenpunkte. Dazwischen hältst du an, prüfst Ladung und Verriegelung und öffnest die nächste. Umwege von Google sind trotzdem möglich.' }),
       ] : []),
-      el('p', { className: 'note', textContent: 'Vergleiche vor der Abfahrt Linie und Kilometer mit deiner Route: ' + de(r.length / 1000) + ' km. Meldet Google eine Straßensperrung, prüfe sie: Aktuelle Sperrungen kennt diese App nicht.' }),
+      el('p', { className: 'note', textContent: 'Vergleiche vor der Abfahrt Linie und Kilometer mit deiner Route: ' + de(r.length / 1000) + ' km. Meldet Google eine Sperrung, die hier fehlt, prüfe sie vor der Abfahrt.' }),
     );
   } catch (e) {
     console.error(e);
@@ -508,7 +530,32 @@ const arrowSvg = (d) => (d.icon === 'flag' ? '<svg viewBox="0 0 72 72" fill="non
   : d.icon === 'round' ? `<svg viewBox="0 0 72 72" fill="none" stroke="#f6c522" stroke-width="7"><circle cx="36" cy="36" r="25"/><text x="36" y="46" text-anchor="middle" fill="#fff" stroke="none" font-size="30" font-weight="700" font-family="Bahnschrift, sans-serif">${Number(d.exit) || ''}</text></svg>`
     : `<svg viewBox="0 0 72 72" fill="none" stroke="#f6c522" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M36 66V38"/><g transform="rotate(${Number(d.arrow) || 0} 36 38)"><path d="M36 38V10M24 22L36 9l12 13"/></g></svg>`);
 
-let puck, follow = true, rerouting = false;
+let puck, follow = true, rerouting = false, watchTimer, savedAt = 0;
+// Merkt sich die laufende Fahrt, falls das Handy die App im Hintergrund schließt.
+const RIDE = 'schlepperroute-navi';
+function saveRide(on) {
+  savedAt = Date.now();
+  try {
+    if (!on) return localStorage.removeItem(RIDE);
+    const rest = route.points.slice(1, -1).filter((p) => (route.index.nearest(p)?.s ?? 0) > navigator_.s);
+    localStorage.setItem(RIDE, JSON.stringify({ time: savedAt, goals: [...rest, route.points.at(-1)] }));
+  } catch { /* privater Modus */ }
+}
+
+/** Unterwegs alle 5 Minuten: Gibt es neue Sperrungen auf der restlichen Strecke? */
+async function checkAhead() {
+  const nav = navigator_, r = route;
+  if (!nav || rerouting || !trafficKey || !nav.last) return;
+  const ahead = r.coords.slice(Math.max(0, r.cum.findIndex((s) => s >= nav.s) - 1)), xs = ahead.map((c) => c[0]), ys = ahead.map((c) => c[1]);
+  const { items } = await loadClosures([Math.min(...xs) - 0.01, Math.min(...ys) - 0.01, Math.max(...xs) + 0.01, Math.max(...ys) + 0.01], trafficKey);
+  if (navigator_ !== nav || route !== r || rerouting) return;
+  const fresh = checkRoute(items, r.index, { ...r.vehicle, time: [Date.now(), Date.now() + r.time * 1000] }).filter((f) => f.level === 'block' && f.end > nav.s + 50 && !r.knownIds.has(f.item.id));
+  if (!fresh.length) return;
+  nav.say('Neue Straßensperrung auf deiner Route. Ich suche einen anderen Weg.');
+  toast('Neue Straßensperrung: ' + fresh[0].name);
+  fresh.forEach((f) => r.knownIds.add(f.item.id));
+  await reroute(nav.last, Math.max(...fresh.map((f) => f.end)));
+}
 function startNav(simulate) {
   document.body.classList.add('navigating'); $('nav').hidden = false; map.resize();
   follow = true; $('recenter').hidden = true; rerouting = false;
@@ -517,14 +564,19 @@ function startNav(simulate) {
   navigator_ = new Navigator(route, {
     update: onNavUpdate,
     offRoute: (p) => reroute(p),
-    arrived: () => { $('navDist').textContent = 'Ziel erreicht'; $('navText').textContent = ''; $('navArrow').innerHTML = arrowSvg({ icon: 'flag' }); $('navWarn').hidden = true; $('navEta').textContent = 'Angekommen'; $('navRest').textContent = ''; },
+    arrived: () => { saveRide(false); clearInterval(watchTimer); $('navDist').textContent = 'Ziel erreicht'; $('navText').textContent = ''; $('navArrow').innerHTML = arrowSvg({ icon: 'flag' }); $('navWarn').hidden = true; $('navEta').textContent = 'Angekommen'; $('navRest').textContent = ''; },
     error: (m) => { $('navDist').textContent = m; },
   });
   navigator_.voice = $('navVoice').getAttribute('aria-pressed') === 'true';
   navigator_.start({ simulate });
+  if (!simulate) saveRide(true);
+  navigator_.simulated = simulate;
+  clearInterval(watchTimer); watchTimer = setInterval(checkAhead, 5 * 60e3);
 }
 function onNavUpdate(u) {
   puck.setLngLat(u.p);
+  $('navSpeed').hidden = u.speed == null; $('navSpeed').firstChild.textContent = Math.round((u.speed || 0) * 3.6);
+  if (!navigator_.simulated && Date.now() - savedAt > 30e3) saveRide(true);
   if (u.heading != null) puck.setRotation(u.heading);
   if (follow) map.easeTo({ center: u.p, zoom: 16.2, pitch: 50, ...(u.heading != null ? { bearing: u.heading } : {}), offset: [0, innerHeight * 0.18], duration: 700, easing: (t) => t });
   if (u.offRoute) { if (!rerouting) { $('navDist').textContent = 'Abseits der Route'; $('navText').textContent = ''; $('navArrow').innerHTML = ''; } return; }
@@ -537,7 +589,7 @@ function onNavUpdate(u) {
   $('navWarn').hidden = !u.warning;
   if (u.warning) $('navWarn').textContent = `${u.warning.title} ${u.warning.s > route.length - u.rest ? 'in ' + roundDist(u.warning.s - (route.length - u.rest)) : 'jetzt'}`;
 }
-async function reroute(p) {
+async function reroute(p, beyond) {
   if (rerouting) return;
   rerouting = true;
   const nav = navigator_, old = route;
@@ -546,7 +598,9 @@ async function reroute(p) {
     const rest = old.points.slice(1, -1).filter((s) => (old.index.nearest(s)?.s ?? 0) > nav.s);
     const goal = old.points[old.points.length - 1];
     if (dist(p, goal) < 40) return;
-    const r = await planRoute({ points: [p, ...rest, goal], vehicle: old.vehicle, options: { ...old.options, departure: null } });
+    const options = { ...old.options, blocks: state.blocks, departure: null, trafficKey };
+    const r = await planDetour({ from: p, old, s: nav.s, beyond, options }).catch(() => null)
+      || await planRoute({ points: [p, ...rest, goal], vehicle: old.vehicle, options });
     if (navigator_ !== nav) return;
     route = r; nav.setRoute(r); drawRoute(); renderResult();
     nav.say(r.status === 'check' ? 'Neue Route mit fraglicher Stelle. Bitte auf die Schilder achten.' : r.status === 'unchecked' ? 'Neue Route. Achtung, Gewichte und Höhen sind nicht geprüft.' : 'Neue Route berechnet.');
@@ -563,7 +617,21 @@ $('navVoice').onclick = (e) => {
   if (navigator_) navigator_.voice = on;
   if (!on) window.speechSynthesis?.cancel();
 };
+let askTimer;
+$('navBlocked').onclick = async (e) => {
+  const b = e.currentTarget, nav = navigator_, reset = () => { clearTimeout(askTimer); b.textContent = 'Gesperrt'; b.classList.remove('sure'); };
+  if (!nav?.last || rerouting) return;
+  if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Straße vor dir gesperrt?'; askTimer = setTimeout(reset, 5000); return; } // Schutz vor Versehen
+  reset();
+  const ahead = [70, 140].filter((d) => nav.s + d < route.length - 30).map((d) => pointAt(route.coords, route.cum, nav.s + d).map((x) => +x.toFixed(6)));
+  if (!ahead.length || state.blocks.length + ahead.length > 60) return toast(ahead.length ? 'Mehr als 60 eigene Sperren sind nicht möglich.' : 'Du bist schon fast am Ziel.');
+  state.blocks.push(...ahead); save(); drawBlocks();
+  nav.say('Gesperrt. Ich suche einen anderen Weg. Wende nur, wo es sicher möglich ist.');
+  toast('Sperre gemerkt. Später auf der Karte antippen, um sie zu entfernen.');
+  await reroute(nav.last);
+};
 $('navStop').onclick = () => {
+  saveRide(false); clearInterval(watchTimer);
   navigator_?.stop(); navigator_ = null; puck?.remove();
   document.body.classList.remove('navigating'); $('nav').hidden = true; map.resize();
   if (route) fit(route.coords);
@@ -580,4 +648,28 @@ $('handle').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.pre
 
 renderVehicle(); renderStops(); drawBlocks();
 if (shared) plan();
+let ride = null;
+try { ride = JSON.parse(localStorage.getItem(RIDE)); if (!(ride && Date.now() - ride.time < 12 * 36e5 && ride.goals.length && ride.goals.every(validPoint))) ride = null; } catch { ride = null; }
+if (ride && !shared) {
+  const drop = () => { saveRide(false); $('resume').hidden = true; };
+  $('resume').hidden = false;
+  $('resumeNo').onclick = drop;
+  $('resumeGo').onclick = () => {
+    if (!navigator.geolocation) return toast('Dieses Gerät stellt keinen Standort bereit.');
+    $('resumeGo').disabled = true;
+    navigator.geolocation.getCurrentPosition(async ({ coords: c }) => {
+      const label = (p) => state.stops.find((s) => s.p && dist(s.p, p) < 1)?.label || coordLabel(p);
+      state.stops = [{ p: [c.longitude, c.latitude], label: 'Mein Standort' }, ...ride.goals.map((p) => ({ p, label: label(p) }))];
+      save(); renderStops(); await plan();
+      $('resumeGo').disabled = false;
+      if (route) { $('resume').hidden = true; startNav(false); }
+    }, (e) => { $('resumeGo').disabled = false; toast(e.code === 1 ? 'Standortfreigabe fehlt. Bitte im Browser erlauben.' : 'Standort nicht verfügbar.'); }, { enableHighAccuracy: true, timeout: 15000 });
+  };
+}
+// Ist der Standort schon freigegeben, zeigt die Karte ihn sofort und nimmt ihn als Start, wenn noch keiner gesetzt ist.
+navigator.permissions?.query({ name: 'geolocation' }).then((s) => {
+  if (s.state !== 'granted' || shared) return;
+  if (!state.stops[0].p) locate(0);
+  mapReady.then(() => { if (!navigator_ && !route) live.trigger(); });
+}).catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
