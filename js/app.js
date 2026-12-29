@@ -327,6 +327,10 @@ $('depart').onchange = () => { const had = route; invalidate(); if (had) plan();
 $('trafficKey').value = trafficKey;
 $('trafficKey').onchange = (e) => {
   trafficKey = e.target.value.trim();
+  if (trafficKey && !/^[\w-]{16,64}$/.test(trafficKey)) { // falsch kopierten Text gar nicht erst an TomTom schicken
+    trafficKey = ''; e.target.value = '';
+    toast('Das ist kein TomTom-Schlüssel. Bitte noch einmal kopieren und einfügen.');
+  }
   try { if (trafficKey) localStorage.setItem(KEY, trafficKey); else localStorage.removeItem(KEY); } catch { /* privater Modus */ }
   const had = route; invalidate(); if (had) plan();
 };
