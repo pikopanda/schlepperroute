@@ -73,7 +73,7 @@ if (location.hash.startsWith('#r=')) {
   history.replaceState(null, '', location.pathname);
 }
 
-let route = null, navigator_ = null, googleLine = null;
+let route = null, navigator_ = null;
 const vehicle = () => state.vehicles[state.current];
 
 let toastTimer;
@@ -410,29 +410,33 @@ $('share').onclick = async () => {
 /* ---------- Google Maps ---------- */
 async function openGoogle() {
   const body = $('googleBody'), r = route;
-  body.replaceChildren(el('p', { textContent: 'Prüfe, wie nah ein Auto-Navi an dieser Route bleibt …' }));
+  body.replaceChildren(el('p', { textContent: 'Setze Zwischenpunkte …' }));
   $('googleDialog').showModal();
   try {
     const g = await planGoogle(r, (t) => { body.firstChild.textContent = t; });
     if (r !== route) return;
-    googleLine = g.line; map.getSource('google').setData(fc([line(g.line)]));
-    const pct = Math.floor(g.match * 100), bad = g.conflicts?.length, risky = bad || pct < 95;
-    const names = [...new Set((g.conflicts || []).map((c) => (c.name ? c.name + ': ' : '') + c.text))];
+    const link = (url, text, cls = 'plain') => el('a', { className: 'button ' + cls, href: url, target: '_blank', rel: 'noopener', textContent: text });
     body.replaceChildren(
-      el('div', { className: 'status ' + (bad ? 'blocked' : risky ? 'unchecked' : 'ok') },
-        el('b', { textContent: `Geschätzt ${pct} % Übereinstimmung mit deiner Route` }),
-        bad ? 'Google Maps würde dich voraussichtlich hier entlangführen: ' + names.slice(0, 4).join('; ') + '.'
-          : risky ? 'Google Maps weicht voraussichtlich ab, meist weil es Feldwege nicht als Fahrweg kennt.' : 'Die Zwischenpunkte halten Google Maps voraussichtlich auf deiner Route.'),
-      el('p', { className: 'note', textContent: `Der Link enthält ${g.waypoints} Zwischenpunkte, höchstens 9 sind möglich. Google rechnet dazwischen selbst und kennt dein Gespann nicht. Bei Stau oder falschem Abbiegen plant es ohne Rücksicht auf Gewicht und Höhe neu. Die Schätzung beruht auf einem freien Auto-Routing. Die blaue Linie auf der Karte zeigt sie.` }),
-      el('a', { className: 'button ' + (bad ? 'plain' : 'primary'), href: g.url, target: '_blank', rel: 'noopener', textContent: risky ? 'Trotzdem in Google Maps öffnen' : 'In Google Maps öffnen' }),
-      el('p', { className: 'note', textContent: 'Sicherer: die Navigation in dieser App oder die GPX-Datei in OsmAnd oder Organic Maps. Beide folgen exakt der geprüften Linie.' }),
+      el('div', { className: 'status unchecked' }, el('b', { textContent: 'Google Maps übernimmt die Route nicht genau' }),
+        'Ein Link kann nur Punkte weitergeben. Dazwischen rechnet Google selbst, auch nach Verkehrslage, und kennt weder dein Gespann noch die Verbote für Zugmaschinen.'),
+      el('h3', { textContent: 'Genau diese Route fahren' }),
+      el('button', { type: 'button', className: 'primary', textContent: 'Navigation hier starten', onclick: () => { $('googleDialog').close(); startNav(false); } }),
+      el('button', { type: 'button', textContent: 'GPX für OsmAnd speichern', onclick: () => download(toGPX(r, routeName()), fileName('gpx'), 'application/gpx+xml') }),
+      el('p', { className: 'note', textContent: 'In OsmAnd die Datei öffnen, dann Navigation → Einstellungen → „Track folgen“. Einzelne Ansagen können dort ungenau sein. Wer die Linie verlässt, wird von OsmAnd neu geführt, ohne die Prüfungen dieser App.' }),
+      el('h3', { textContent: 'Trotzdem Google Maps' }),
+      link(g.url, `Ganze Strecke (${g.waypoints} Zwischenpunkte)`),
+      ...(g.stages.length > 1 ? [
+        el('p', { className: 'note', textContent: 'Näher an deiner Route: in Etappen mit dichteren Punkten. Am Ende einer Etappe hier die nächste öffnen.' }),
+        ...g.stages.map((s, i) => link(s.url, `Etappe ${i + 1}: km ${de(s.from / 1000)} bis ${de(s.to / 1000)}`)),
+      ] : []),
+      el('p', { className: 'note', textContent: 'Vergleiche in Google Maps vor der Abfahrt Linie und Kilometer mit deiner Route: ' + de(r.length / 1000) + ' km.' }),
     );
   } catch (e) {
     console.error(e);
-    body.replaceChildren(el('p', { textContent: 'Die Vergleichsroute konnte nicht berechnet werden. Bitte später erneut versuchen oder die GPX-Datei nutzen.' }));
+    body.replaceChildren(el('p', { textContent: 'Der Link konnte nicht erstellt werden. Nutze die Navigation in dieser App oder die GPX-Datei.' }));
   }
 }
-$('closeGoogle').onclick = () => { $('googleDialog').close(); if (googleLine && innerWidth >= 700) fit(googleLine); };
+$('closeGoogle').onclick = () => $('googleDialog').close();
 
 /* ---------- Zielführung ---------- */
 const arrowSvg = (d) => (d.icon === 'flag' ? '<svg viewBox="0 0 72 72" fill="none" stroke="#f6c522" stroke-width="7" stroke-linejoin="round"><path d="M18 66V8h36L44 23l10 15H18"/></svg>'

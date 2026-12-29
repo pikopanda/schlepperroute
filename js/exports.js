@@ -1,6 +1,5 @@
 // GPX, KML und Google-Maps-Links.
 import { LineIndex, pointAt } from './geo.js';
-import { checkRoute } from './restrictions.js';
 
 const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const ll = (p) => p[1].toFixed(6) + ',' + p[0].toFixed(6);
@@ -79,33 +78,61 @@ export function compare(route, other) {
   return { match: Math.min(a.share, b.share), runs: a.runs, index: oi };
 }
 
-/**
- * Setzt die maximal 9 Zwischenpunkte eines Google-Links dort, wo ein normales Auto-Navi abweichen würde.
- * Google selbst lässt sich ohne kostenpflichtigen Schlüssel nicht abfragen, deshalb dient ein freies
- * Auto-Routing (OSRM) als Näherung. Das Ergebnis ist eine Schätzung.
- */
-export async function planGoogle(route, onProgress = () => {}, maxWaypoints = 9) {
-  const total = route.length;
-  const stops = route.points.slice(1, -1).map((p) => ({ p, s: route.index.nearest(p)?.s ?? 0, fixed: true }));
-  const start = { p: route.points[0], s: -1 }, end = { p: route.points[route.points.length - 1], s: total + 1 };
-  const evaluate = async (vias) => {
-    const pts = [start, ...[...vias].sort((a, b) => a.s - b.s), end].map((v) => v.p);
-    return { vias, pts, ...compare(route, await carRoute(pts)) };
-  };
-  let best = await evaluate(stops);
-  for (let round = 0; round < 5 && best.match < 0.985; round++) {
-    onProgress(`Setze Zwischenpunkte … (${round + 1}/5)`);
-    const free = maxWaypoints - best.vias.length;
-    if (free <= 0) break;
-    const add = best.runs.filter((r) => r[1] - r[0] >= 80).sort((a, b) => (b[1] - b[0]) - (a[1] - a[0])).slice(0, free)
-      .map(([a, b]) => { const s = a + (b - a) * [0.5, 0.3, 0.7, 0.2, 0.8][round]; return { p: pointAt(route.coords, route.cum, s), s }; });
-    if (!add.length) break;
-    let next = await evaluate([...best.vias, ...add]);
-    if (next.match <= best.match && add.length > 1) next = await evaluate([...best.vias, add[0]]);
-    if (next.match > best.match) best = next;
+/** Passende Stelle für einen Zwischenpunkt nahe s: nicht an Abzweigungen und nicht auf getrennten Fahrbahnen, sonst rastet Google falsch ein. */
+function goodSpot(route, s, lo, hi) {
+  const range = (hi - lo) * 0.3;
+  let best = s, score = Infinity;
+  for (let x = Math.max(lo + 20, s - range); x <= Math.min(hi - 20, s + range); x += 25) {
+    const sec = route.sections.find((c) => route.cum[c.to] >= x), t = sec?.tags || {};
+    const turn = Math.min(...route.hints.map((h) => Math.abs(h.s - x)), 1e9);
+    const bad = Math.abs(x - s) + (turn < 100 ? 3000 : 0) + (t.oneway === 'yes' || t.junction ? 6000 : 0) + (/_link/.test(t.highway) ? 6000 : 0);
+    if (bad < score) { score = bad; best = x; }
   }
-  const conflicts = route.restrictions
-    ? checkRoute(route.restrictions, best.index, route.vehicle, route.points, route.options.allowDestination).filter((v) => v.level === 'block')
-    : null;
-  return { url: googleUrl(best.pts), match: best.match, waypoints: best.pts.length - 2, line: best.index.coords, conflicts };
+  return { p: pointAt(route.coords, route.cum, best), s: best };
+}
+
+/** Teilt immer die größte Lücke, bis enough(Punkte, größte Lücke) zufrieden ist. */
+function fill(route, points, enough) {
+  const list = [...points].sort((a, b) => a.s - b.s);
+  for (let guard = 0; guard < 300; guard++) {
+    let k = 0;
+    for (let i = 1; i < list.length - 1; i++) if (list[i + 1].s - list[i].s > list[k + 1].s - list[k].s) k = i;
+    const a = list[k].s, b = list[k + 1].s;
+    if (enough(list.length - 2, b - a) || b - a < 200) break;
+    list.splice(k + 1, 0, goodSpot(route, (a + b) / 2, a, b));
+  }
+  return list;
+}
+
+const LEGS = 10; // 9 Zwischenpunkte je Link sind möglich
+/**
+ * Google-Links für die ganze Strecke und in Etappen. Google rechnet zwischen den Punkten immer selbst und lässt sich
+ * ohne kostenpflichtigen Schlüssel nicht abfragen. Je dichter die Punkte, desto weniger Spielraum bleibt.
+ * Ein freies Auto-Routing (OSRM) zeigt nur, wo ein Auto-Navi gern abkürzt: Dort werden zuerst Punkte gesetzt.
+ */
+export async function planGoogle(route, onProgress = () => {}, spacing = 2500) {
+  const total = route.length;
+  const ends = [{ p: route.points[0], s: 0 }, { p: route.points[route.points.length - 1], s: total }];
+  const stops = route.points.slice(1, -1).map((p) => ({ p, s: route.index.nearest(p)?.s ?? 0 }));
+  let vias = [...stops], line = null;
+  const sorted = (list) => [ends[0], ...[...list].sort((a, b) => a.s - b.s), ends[1]];
+  try {
+    for (let round = 0; round < 3; round++) {
+      onProgress(`Setze Zwischenpunkte … (${round + 1}/3)`);
+      const car = compare(route, await carRoute(sorted(vias).map((v) => v.p)));
+      line = car.index.coords;
+      const add = car.runs.filter(([a, b]) => b - a >= 80).sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))
+        .slice(0, Math.max(0, 7 - vias.length)).map(([a, b]) => goodSpot(route, (a + b) / 2, a, b));
+      if (!add.length) break;
+      vias.push(...add);
+    }
+  } catch (e) { console.warn('Vergleichsroute', e); } // ohne Vergleich gleichmäßig verteilen
+  const whole = fill(route, sorted(vias), (n) => n >= LEGS - 1);
+  const dense = fill(route, sorted(vias), (n, gap) => gap <= spacing);
+  const count = Math.ceil((dense.length - 1) / LEGS), stages = [];
+  for (let i = 0; i < count; i++) {
+    const from = Math.round((i * (dense.length - 1)) / count), to = Math.round(((i + 1) * (dense.length - 1)) / count);
+    stages.push({ url: googleUrl(dense.slice(from, to + 1).map((v) => v.p)), from: dense[from].s, to: dense[to].s });
+  }
+  return { url: googleUrl(whole.map((v) => v.p)), waypoints: whole.length - 2, stages, line };
 }
