@@ -426,10 +426,10 @@ async function openGoogle() {
       el('h3', { textContent: 'Trotzdem Google Maps' }),
       link(g.url, `Ganze Strecke (${g.waypoints} Zwischenpunkte)`),
       ...(g.stages.length > 1 ? [
-        el('p', { className: 'note', textContent: 'Näher an deiner Route: in Etappen mit dichteren Punkten. Am Ende einer Etappe hier die nächste öffnen.' }),
+        el('p', { className: 'note', textContent: 'In Etappen sind die Punkte dichter gesetzt, Umwege sind trotzdem möglich. Am Ende einer Etappe hier die nächste öffnen.' }),
         ...g.stages.map((s, i) => link(s.url, `Etappe ${i + 1}: km ${de(s.from / 1000)} bis ${de(s.to / 1000)}`)),
       ] : []),
-      el('p', { className: 'note', textContent: 'Vergleiche in Google Maps vor der Abfahrt Linie und Kilometer mit deiner Route: ' + de(r.length / 1000) + ' km.' }),
+      el('p', { className: 'note', textContent: 'Vergleiche vor der Abfahrt Linie und Kilometer mit deiner Route: ' + de(r.length / 1000) + ' km. Meldet Google eine Straßensperrung, prüfe sie: Aktuelle Sperrungen kennt diese App nicht.' }),
     );
   } catch (e) {
     console.error(e);
