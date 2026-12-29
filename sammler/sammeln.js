@@ -21,7 +21,7 @@ async function hole(url, zip) {
 const alt = await hole(ALT).catch(() => null);
 const jetzt = new Date().toISOString(), quellen = [], sperrungen = [];
 let frisch = 0;
-await Promise.all(QUELLEN.map(async (q) => {
+await Promise.all(QUELLEN.filter((q) => !q.direkt).map(async (q) => {
   let stand = jetzt, liste;
   try {
     const roh = (await Promise.all(q.urls.map((u) => hole(u, q.zip)))).flatMap(q.lies);

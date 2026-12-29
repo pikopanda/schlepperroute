@@ -69,7 +69,8 @@ const dortmund = (f) => {
   return { art: art(rest.join(' ') || name), name: kurz(name), von: datum(f.von), bis: datum(f.bis, true), ...form(f.geo_shape?.geometry) };
 };
 
-// box: grobes Gebiet [West, Süd, Ost, Nord], damit die App sagen kann, ob es für die Strecke überhaupt Meldungen gibt.
+// box: grobes Gebiet [West, Süd, Ost, Nord], damit die App sagen kann, ob es für die Strecke überhaupt Meldungen gibt. umriss: genauer, als grobes Vieleck.
+// direkt: Der Server nimmt aus dem GitHub-Netz keine Verbindungen an, erlaubt aber den Abruf im Browser. Die App fragt ihn selbst.
 export const QUELLEN = [
   { id: 'do', name: 'Stadt Dortmund', lizenz: 'dl-de/zero-2-0', link: 'https://open-data.dortmund.de', box: [7.302, 51.415, 7.638, 51.6], urls: [DO + 'tagesaktuell-flachen/exports/json', DO + 'geplant-flachen/exports/json'], lies: (j) => j.map(dortmund) },
   { id: 'her', name: 'Stadt Herne', lizenz: 'dl-de/zero-2-0', link: 'https://geodaten.herne.de', box: [7.12, 51.505, 7.29, 51.586], urls: ['https://geodaten.herne.de/geoserver/verkehr/baustellen?SERVICE=WFS&REQUEST=GetFeature&TYPENAME=baustelle&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326'],
@@ -78,8 +79,12 @@ export const QUELLEN = [
     lies: (j) => j.features.map((f) => ({ art: art(f.properties.typ_bez), name: kurz(f.properties.bezeichnung), von: datum(f.properties.beginntam), bis: datum(f.properties.endetam, true), ...form(f.geometry) })) },
   { id: 'sn', name: 'Freistaat Sachsen', lizenz: 'dl-de/by-2-0', link: 'https://www.list.sachsen.de', box: [11.87, 50.17, 15.05, 51.69], zip: '*Sperrungen*.geojson', urls: ['http://www.list.smwa.sachsen.de/gdi/download/baustelleninfo/Baustelleninfo_Sachsen_geojson.zip'],
     lies: (j) => j.features.map((f) => ({ art: art(f.properties.Sperrung_Art_Klartext), name: kurz(`${f.properties.Strasse || ''}, ${f.properties.Ort || ''}`), von: datum(f.properties.Sperrung_von), bis: datum(f.properties.Sperrung_bis, true), ...form(f.geometry, ([x, y]) => utm(x, y, 33)) })) },
-  { id: 'sh', name: 'Schleswig-Holstein', lizenz: 'CC BY 4.0', link: 'https://dienste.gdi-sh.de', box: [8.2, 53.35, 11.35, 55.06], urls: [SH + 'Baustellen_SH'], lies: (j) => j.features.map(nord('sh')) },
-  { id: 'ni', name: 'Niedersachsen (über Schleswig-Holstein)', lizenz: 'CC BY 4.0', link: 'https://dienste.gdi-sh.de', box: [6.65, 51.29, 11.6, 53.9], urls: [SH + 'Baustellen_Niedersachsen'], lies: (j) => j.features.map(nord('ni')) },
+  { id: 'sh', name: 'Schleswig-Holstein', lizenz: 'CC BY 4.0', link: 'https://dienste.gdi-sh.de', box: [8.2, 53.35, 11.35, 55.06], direkt: true, urls: [SH + 'Baustellen_SH'],
+    umriss: [[8.2, 55.1], [8.2, 54], [8.9, 53.93], [9.4, 53.83], [9.7, 53.56], [10.2, 53.4], [10.65, 53.35], [11, 53.7], [11.4, 54.6], [10, 55]],
+ lies: (j) => j.features.map(nord('sh')) },
+  { id: 'ni', name: 'Niedersachsen (über Schleswig-Holstein)', lizenz: 'CC BY 4.0', link: 'https://dienste.gdi-sh.de', box: [6.65, 51.29, 11.6, 53.9], direkt: true, urls: [SH + 'Baustellen_Niedersachsen'],
+    umriss: [[6.6, 53.8], [7.05, 52.65], [6.7, 52.55], [7.05, 52.25], [7.6, 52.47], [7.95, 52.25], [8.2, 52.08], [8.42, 52.22], [8.3, 52.45], [8.7, 52.55], [9.1, 52.48], [9.02, 52.18], [9.3, 51.97], [9.45, 51.75], [9.6, 51.33], [10.7, 51.55], [10.6, 52], [11.1, 52.2], [11, 52.9], [11.6, 53.05], [10.6, 53.38], [9.8, 53.5], [8.9, 53.93]],
+ lies: (j) => j.features.map(nord('ni')) },
 ];
 
 /** Nur was gerade gilt oder in den nächsten 60 Tagen beginnt, eine Lage hat und Fahrzeuge betrifft. */
