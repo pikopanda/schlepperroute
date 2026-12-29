@@ -23,6 +23,10 @@
   </header>
 
   <div id="scroll">
+    <section id="resume" class="status unchecked" hidden>
+      <b>Deine Navigation wurde unterbrochen</b>
+      <div class="row"><button id="resumeGo" type="button" class="primary grow">Fortsetzen</button><button id="resumeNo" type="button">Verwerfen</button></div>
+    </section>
     <section aria-label="Strecke">
       <ol id="stops"></ol>
       <div class="row">
@@ -62,6 +66,10 @@
           <input type="datetime-local" id="depart">
         </label>
         <p class="note">Zeitlich begrenzte Verbote werden für diese Fahrzeit geprüft.</p>
+        <label>TomTom-Schlüssel für aktuelle Sperrungen
+          <input id="trafficKey" type="password" autocomplete="off" spellcheck="false" maxlength="80">
+        </label>
+        <p class="note">Kostenlos nach Anmeldung bei <a href="https://developer.tomtom.com" target="_blank" rel="noopener">developer.tomtom.com</a>. Der Schlüssel bleibt auf diesem Gerät. Beim Planen und während der Navigation geht der Kartenausschnitt an TomTom.</p>
         <label class="check"><input type="checkbox" id="dest"> Durch „Anlieger frei“ auch durchfahren (Anliegen vorhanden)</label>
         <label class="check"><input type="checkbox" id="priv"> Privatwege nutzen (Erlaubnis vorhanden)</label>
       </details>
@@ -70,7 +78,7 @@
     <button id="go" type="button" class="primary big">Route berechnen</button>
     <p id="progress" role="status" hidden></p>
     <section id="result" aria-live="polite" hidden></section>
-    <p class="foot">Kraftfahrstraßen (KFS, blau) und Autobahnen sind immer gesperrt. Rot markiert sind Straßen, die für Zugmaschinen verboten oder für dein Gespann zu schwach, zu niedrig oder zu schmal sind. Fehlt ein Verbot, tippe auf die Straße und sperre sie. Daten: © OpenStreetMap-Mitwirkende, SEVAS (NRW.Mobidrom). Fehlende Einträge sind möglich, die Beschilderung vor Ort gilt.</p>
+    <p class="foot">Kraftfahrstraßen (KFS, blau) und Autobahnen sind immer gesperrt. Rot markiert sind Straßen, die für Zugmaschinen verboten oder für dein Gespann zu schwach, zu niedrig oder zu schmal sind. Fehlt ein Verbot, tippe auf die Straße und sperre sie. Daten: © OpenStreetMap-Mitwirkende, SEVAS (NRW.Mobidrom), aktuelle Sperrungen: © TomTom. Fehlende Einträge sind möglich, die Beschilderung vor Ort gilt.</p>
   </div>
 </main>
 
@@ -80,6 +88,8 @@
     <div class="grow"><strong id="navDist"></strong><span id="navText"></span></div>
   </div>
   <div id="navWarn" hidden></div>
+  <div id="navSpeed" hidden><span>0</span><small>km/h</small></div>
+  <button id="navBlocked" type="button">Gesperrt</button>
   <button id="recenter" type="button" hidden>Zentrieren</button>
   <div id="navBottom">
     <div class="grow"><strong id="navEta"></strong><span id="navRest"></span></div>

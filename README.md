@@ -48,11 +48,13 @@ Für Handy und Tablet muss der Ordner auf einem Webspace mit **HTTPS** liegen (z
 - Auch SEVAS ersetzt die Schilder nicht. In anderen Bundesländern beruht die Prüfung allein auf OpenStreetMap.
 
 - Die Prüfung ist nur so gut wie OpenStreetMap. Nicht eingetragene Schilder kennt die App nicht. Kleine Brücken ohne Traglastangabe werden als Warnung gezeigt.
-- Baustellen, Sperrungen und genehmigte Strecken für Übermaß sind nicht enthalten.
+- Straßensperrungen: Ohne Schlüssel nur Baustellen aus OpenStreetMap. Mit eigenem TomTom-Schlüssel auch aktuelle Meldungen (`js/closures.js`), beim Planen und alle 5 Minuten während der Navigation. Nicht jede Sperrung ist gemeldet.
+- Verkehr.NRW wird bewusst nicht benutzt: Die Nutzungsbedingungen erlauben keine abgeleiteten Produkte. Dieselben Landesdaten gibt es frei lizenziert in der Mobilithek, aber nur mit Anbieterkonto.
+- Genehmigte Strecken für Übermaß sind nicht enthalten.
 - Google Maps übernimmt keine fertigen Routen. Der Link gibt bis zu 9 Zwischenpunkte weiter, wahlweise in Etappen mit dichteren Punkten und Prüfhalt dazwischen. Dazwischen rechnet Google selbst, Abweichungen sind möglich.
 
 ## Benutzte Dienste
 
-Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
+Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), api.tomtom.com (nur der Kartenausschnitt, nur mit eigenem Schlüssel), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
 
 Daten: © OpenStreetMap-Mitwirkende (ODbL). Gemeindegrenzen: Geobasis NRW, Datenlizenz Deutschland Zero 2.0. SEVAS: NRW.Mobidrom GmbH, Datenlizenz Deutschland Zero 2.0.
