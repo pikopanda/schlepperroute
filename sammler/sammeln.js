@@ -9,7 +9,8 @@ const ALT = 'https://raw.githubusercontent.com/pikopanda/schlepperroute/daten/sp
 const ziel = process.argv[2] || 'aus/sperrungen.json';
 
 async function hole(url, zip) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+  const lade = () => fetch(url, { signal: AbortSignal.timeout(60000) });
+  const res = await lade().catch(() => new Promise((r) => setTimeout(r, 5000)).then(lade)); // einmal wiederholen
   if (!res.ok) throw new Error('HTTP ' + res.status);
   if (!zip) return res.json();
   const datei = join(mkdtempSync(join(tmpdir(), 'sperr-')), 'daten.zip');
@@ -28,7 +29,7 @@ await Promise.all(QUELLEN.map(async (q) => {
     liste = sieben(roh); frisch++;
   } catch (e) {
     // Quelle gerade nicht erreichbar: den letzten Stand behalten, höchstens zwei Tage lang.
-    console.error(q.id, e.message);
+    console.error(q.id, e.message, e.cause?.code || e.cause?.message || '');
     stand = alt?.quellen?.find((x) => x.id === q.id)?.stand;
     if (!stand || Date.now() - Date.parse(stand) > 2 * 864e5) return;
     liste = sieben(alt.sperrungen.filter((s) => s.q === q.id));
