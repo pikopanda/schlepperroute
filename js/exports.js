@@ -38,12 +38,19 @@ export function download(text, filename, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-function googleUrl(points) {
-  const q = new URLSearchParams({ api: '1', origin: ll(points[0]), destination: ll(points[points.length - 1]), travelmode: 'driving' });
-  if (points.length > 2) q.set('waypoints', points.slice(1, -1).map(ll).join('|'));
+/** Ohne from startet Google am aktuellen Standort. */
+function googleUrl(points, from) {
+  const q = new URLSearchParams({ api: '1', ...(from ? { origin: ll(from) } : {}), destination: ll(points[points.length - 1]), travelmode: 'driving' });
+  if (points.length > 1) q.set('waypoints', points.slice(0, -1).map(ll).join('|'));
   return 'https://www.google.com/maps/dir/?' + q;
 }
 
+/** Nächste Etappe ab Streckenmeter s: höchstens 9 Zwischenpunkte und ein Ziel. points = [{ p, s }] entlang der Route. */
+export function nextStage(points, s, from) {
+  const ahead = points.filter((v) => v.s > s + 150), rest = ahead.length ? ahead : points.slice(-1);
+  const count = Math.ceil(rest.length / LEGS), part = rest.slice(0, Math.ceil(rest.length / count));
+  return { url: googleUrl(part.map((v) => v.p), from), from: s, to: part[part.length - 1].s, left: count - 1 };
+}
 let lastCall = 0;
 async function carRoute(points) {
   // Fairer Umgang mit dem öffentlichen Server: höchstens eine Anfrage pro Sekunde.
@@ -106,7 +113,7 @@ function fill(route, points, enough) {
 
 const LEGS = 10; // 9 Zwischenpunkte je Link sind möglich
 /**
- * Google-Links für die ganze Strecke und in Etappen. Google rechnet zwischen den Punkten immer selbst und lässt sich
+ * Google-Link für die ganze Strecke und dichte Punkte für die Fahrt in Etappen. Google rechnet zwischen den Punkten immer selbst und lässt sich
  * ohne kostenpflichtigen Schlüssel nicht abfragen. Je dichter die Punkte, desto weniger Spielraum bleibt.
  * Ein freies Auto-Routing (OSRM) zeigt nur, wo ein Auto-Navi gern abkürzt: Dort werden zuerst Punkte gesetzt.
  */
@@ -129,10 +136,5 @@ export async function planGoogle(route, onProgress = () => {}, spacing = 2500) {
   } catch (e) { console.warn('Vergleichsroute', e); } // ohne Vergleich gleichmäßig verteilen
   const whole = fill(route, sorted(vias), (n) => n >= LEGS - 1);
   const dense = fill(route, sorted(vias), (n, gap) => gap <= spacing);
-  const count = Math.ceil((dense.length - 1) / LEGS), stages = [];
-  for (let i = 0; i < count; i++) {
-    const from = Math.round((i * (dense.length - 1)) / count), to = Math.round(((i + 1) * (dense.length - 1)) / count);
-    stages.push({ url: googleUrl(dense.slice(from, to + 1).map((v) => v.p)), from: dense[from].s, to: dense[to].s });
-  }
-  return { url: googleUrl(whole.map((v) => v.p)), waypoints: whole.length - 2, stages, line };
+  return { url: googleUrl(whole.slice(1).map((v) => v.p), whole[0].p), waypoints: whole.length - 2, points: dense, line };
 }

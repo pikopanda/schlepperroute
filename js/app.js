@@ -1,8 +1,8 @@
 import { planRoute } from './routing.js';
 import { conflicts } from './restrictions.js';
-import { toGPX, toKML, download, planGoogle } from './exports.js';
+import { toGPX, toKML, download, planGoogle, nextStage } from './exports.js';
 import { Navigator, describe, roundDist } from './nav.js';
-import { dist } from './geo.js';
+import { dist, LineIndex } from './geo.js';
 import { coverage } from './coverage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -415,6 +415,7 @@ async function openGoogle() {
   try {
     const g = await planGoogle(r, (t) => { body.firstChild.textContent = t; });
     if (r !== route) return;
+    const stages = 1 + nextStage(g.points, 0).left;
     const link = (url, text, cls = 'plain') => el('a', { className: 'button ' + cls, href: url, target: '_blank', rel: 'noopener', textContent: text });
     body.replaceChildren(
       el('div', { className: 'status unchecked' }, el('b', { textContent: 'Google Maps übernimmt die Route nicht genau' }),
@@ -425,9 +426,9 @@ async function openGoogle() {
       el('p', { className: 'note', textContent: 'In OsmAnd die Datei öffnen, dann Navigation → Einstellungen → „Track folgen“. Einzelne Ansagen können dort ungenau sein. Wer die Linie verlässt, wird von OsmAnd neu geführt, ohne die Prüfungen dieser App.' }),
       el('h3', { textContent: 'Trotzdem Google Maps' }),
       link(g.url, `Ganze Strecke (${g.waypoints} Zwischenpunkte)`),
-      ...(g.stages.length > 1 ? [
-        el('p', { className: 'note', textContent: 'In Etappen sind die Punkte dichter gesetzt, Umwege sind trotzdem möglich. Am Ende einer Etappe hier die nächste öffnen.' }),
-        ...g.stages.map((s, i) => link(s.url, `Etappe ${i + 1}: km ${de(s.from / 1000)} bis ${de(s.to / 1000)}`)),
+      ...(stages > 1 ? [
+        el('button', { type: 'button', textContent: `In ${stages} Etappen mit Prüfhalt fahren`, onclick: () => startTrip(r, g.points) }),
+        el('p', { className: 'note', textContent: 'Jede Etappe hat eigene, dichtere Zwischenpunkte. Dazwischen hältst du an, prüfst Ladung und Verriegelung und öffnest die nächste. Umwege von Google sind trotzdem möglich.' }),
       ] : []),
       el('p', { className: 'note', textContent: 'Vergleiche vor der Abfahrt Linie und Kilometer mit deiner Route: ' + de(r.length / 1000) + ' km. Meldet Google eine Straßensperrung, prüfe sie: Aktuelle Sperrungen kennt diese App nicht.' }),
     );
@@ -437,6 +438,70 @@ async function openGoogle() {
   }
 }
 $('closeGoogle').onclick = () => $('googleDialog').close();
+
+/* ---------- Google Maps in Etappen mit Prüfhalt ---------- */
+// Wird gespeichert, weil das Handy die App schließen kann, während Google Maps vorne läuft.
+const TRIP = 'schlepperroute-fahrt';
+let trip = null;
+const saveTrip = () => { try { if (trip) localStorage.setItem(TRIP, JSON.stringify(trip)); else localStorage.removeItem(TRIP); } catch { /* privater Modus */ } };
+try {
+  const t = JSON.parse(localStorage.getItem(TRIP));
+  if (t && Date.now() - t.time < 864e5 && t.coords.length > 1 && t.coords.every(validPoint) && t.points.length && t.points.every((v) => validPoint(v.p) && Number.isFinite(v.s)) && [t.no, t.from, t.to].every(Number.isFinite)) trip = t;
+} catch { /* keine laufende Fahrt */ }
+
+function startTrip(r, points) {
+  trip = { time: Date.now(), no: 0, from: 0, to: 0, points, coords: r.coords.map((p) => [+p[0].toFixed(5), +p[1].toFixed(5)]) };
+  $('googleDialog').close();
+  showHalt();
+}
+function endTrip() { trip = null; saveTrip(); $('haltDialog').close(); }
+
+/** Streckenmeter des Standorts. Ohne brauchbaren Standort gilt das geplante Ende der letzten Etappe. */
+function tripPosition() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      const hit = new LineIndex(trip.coords).nearest([coords.longitude, coords.latitude]);
+      resolve(hit && hit.d < 300 && hit.s > trip.from - 500 && hit.s < trip.to + 5000 ? hit.s : null);
+    }, () => resolve(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 });
+  });
+}
+
+function showHalt() {
+  const total = trip.points[trip.points.length - 1].s, first = trip.no === 0, last = !first && trip.to >= total;
+  const km = (s) => de(s / 1000), out = el('div', { className: 'haltNext' }), box = $('haltDialog');
+  const stageLink = (st, text, cls) => el('a', { className: 'button ' + cls, href: st.url, target: '_blank', rel: 'noopener', textContent: text, onclick: () => {
+    Object.assign(trip, { no: trip.no + 1, from: st.from, to: st.to, url: st.url, time: Date.now() }); saveTrip();
+    setTimeout(showHalt, 400); // erst den Link öffnen lassen
+  } });
+  const checks = ['Ich stehe sicher und nicht auf der Fahrbahn', 'Ladung ist gesichert', 'Anhängung und Verriegelungen sind zu'].map((text) => {
+    const c = el('input', { type: 'checkbox', onchange: ready });
+    return el('label', { className: 'check' }, c, text);
+  });
+  async function ready() {
+    if (!checks.every((l) => l.firstChild.checked)) return out.replaceChildren();
+    const now = trip;
+    out.replaceChildren(el('p', { className: 'note', textContent: 'Bestimme deinen Standort …' }));
+    const s = first ? 0 : await tripPosition();
+    if (trip !== now || !checks.every((l) => l.firstChild.checked)) return;
+    const st = nextStage(trip.points, s ?? trip.to, first ? trip.points[0].p : null);
+    out.replaceChildren(
+      s === null ? el('p', { className: 'note', textContent: 'Dein Standort auf der Route ließ sich nicht bestimmen. Die Etappe beginnt mit dem nächsten geplanten Punkt.' }) : '',
+      stageLink(st, `Etappe ${trip.no + 1} öffnen: km ${km(st.from)} bis ${km(st.to)}`, 'primary'));
+  }
+  $('haltTitle').textContent = first ? 'Vor der Abfahrt' : last ? 'Letzte Etappe läuft' : `Prüfhalt nach Etappe ${trip.no}`;
+  $('haltBody').replaceChildren(...(last ? [
+    el('p', { textContent: 'Google Maps führt dich jetzt bis zum Ziel. Danach kannst du die Fahrt hier beenden.' }),
+  ] : [
+    el('p', { textContent: first ? 'Alles prüfen, dann öffnet sich die erste Etappe in Google Maps.'
+      : `Diese Etappe endet bei km ${km(trip.to)} von ${km(total)}. Fahre am Ende bis zur nächsten sicheren Haltemöglichkeit weiter und komme dann hierher zurück.` }),
+    ...checks, out,
+  ]), ...(first ? [] : [el('a', { className: 'button plain', href: trip.url, target: '_blank', rel: 'noopener', textContent: `Etappe ${trip.no} noch einmal öffnen` })]));
+  if (!box.open) box.showModal();
+}
+$('endTrip').onclick = () => { if (trip?.no === 0 || confirm('Fahrt in Etappen beenden?')) endTrip(); };
+$('haltDialog').oncancel = (e) => e.preventDefault(); // nicht versehentlich wegwischen
+if (trip) showHalt();
 
 /* ---------- Zielführung ---------- */
 const arrowSvg = (d) => (d.icon === 'flag' ? '<svg viewBox="0 0 72 72" fill="none" stroke="#f6c522" stroke-width="7" stroke-linejoin="round"><path d="M18 66V8h36L44 23l10 15H18"/></svg>'
