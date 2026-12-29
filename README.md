@@ -49,7 +49,7 @@ Für Handy und Tablet muss der Ordner auf einem Webspace mit **HTTPS** liegen (z
 
 - Die Prüfung ist nur so gut wie OpenStreetMap. Nicht eingetragene Schilder kennt die App nicht. Kleine Brücken ohne Traglastangabe werden als Warnung gezeigt.
 - Baustellen, Sperrungen und genehmigte Strecken für Übermaß sind nicht enthalten.
-- Google Maps übernimmt keine fertigen Routen. Der Link gibt bis zu 9 Zwischenpunkte weiter, wahlweise in Etappen mit dichteren Punkten. Dazwischen rechnet Google selbst, Abweichungen sind möglich.
+- Google Maps übernimmt keine fertigen Routen. Der Link gibt bis zu 9 Zwischenpunkte weiter, wahlweise in Etappen mit dichteren Punkten und Prüfhalt dazwischen. Dazwischen rechnet Google selbst, Abweichungen sind möglich.
 
 ## Benutzte Dienste
 
