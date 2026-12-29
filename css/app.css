@@ -128,9 +128,9 @@ details[open] > summary::before { rotate: 90deg; }
 
 dialog { border: 0; border-radius: 12px; padding: 20px; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; color: var(--ink); background: var(--bg); }
 dialog::backdrop { background: #0b1a1299; }
-dialog form, #googleBody { display: flex; flex-direction: column; gap: 14px; }
-#googleDialog h2 { margin-bottom: 12px; }
-#googleDialog .row { margin-top: 12px; }
+dialog form, #googleBody, #haltBody, .haltNext { display: flex; flex-direction: column; gap: 14px; }
+#googleDialog h2, #haltDialog h2 { margin-bottom: 12px; }
+#googleDialog .row, #haltDialog .row { margin-top: 12px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
 a.button { display: grid; place-items: center; text-align: center; min-height: 56px; padding: 0 14px; border-radius: 8px; font: 700 18px var(--sign); text-decoration: none; border: 1px solid #c99c00; }
 a.button.plain { background: var(--card); border-color: var(--line); color: inherit; }
