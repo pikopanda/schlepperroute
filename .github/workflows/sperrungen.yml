@@ -1,0 +1,28 @@
+# Sammelt stündlich offene Sperrungsdaten und legt sie im Zweig "daten" ab. Die App lädt nur diese eine Datei.
+name: Sperrungen sammeln
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sperrungen
+jobs:
+  sammeln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node sammler/sammeln.js aus/sperrungen.json
+      - name: Im Zweig daten ablegen (immer nur der neueste Stand)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd aus
+          git init -q -b daten
+          git add sperrungen.json
+          git -c user.name=sperrungen -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Stand $(date -u +%FT%RZ)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" daten
