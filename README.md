@@ -54,7 +54,7 @@ Eine GitHub-Aufgabe (`.github/workflows/sperrungen.yml`) sammelt stündlich offe
 | [Freistaat Sachsen, SPERRINFOSYS](https://www.list.sachsen.de) | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | [Schleswig-Holstein und Niedersachsen](https://dienste.gdi-sh.de) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
-Schleswig-Holstein und Niedersachsen sind vorbereitet, liefern aber noch nichts: Der dortige Server nimmt aus dem GitHub-Netz keine Verbindungen an (Stand Dezember 2026).
+Schleswig-Holstein und Niedersachsen fragt die App direkt ab, und nur, wenn der Kartenausschnitt dort liegt: Der dortige Server nimmt aus dem GitHub-Netz keine Verbindungen an, erlaubt aber den Abruf im Browser.
 
 Baustellen aus OpenStreetMap gelten überall. Mit eigenem TomTom-Schlüssel kommen weitere Meldungen dazu. Sperrungen werden beim Planen und alle 5 Minuten während der Navigation geprüft.
 
@@ -71,6 +71,6 @@ Baustellen aus OpenStreetMap gelten überall. Mit eigenem TomTom-Schlüssel komm
 
 ## Benutzte Dienste
 
-Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), raw.githubusercontent.com (Sperrungen), api.tomtom.com (nur der Kartenausschnitt, nur mit eigenem Schlüssel), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
+Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), raw.githubusercontent.com (Sperrungen), dienste.gdi-sh.de (nur der grobe Kartenausschnitt, nur in Schleswig-Holstein und Niedersachsen), api.tomtom.com (nur der Kartenausschnitt, nur mit eigenem Schlüssel), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
 
 Daten: © OpenStreetMap-Mitwirkende (ODbL). Gemeindegrenzen: Geobasis NRW, Datenlizenz Deutschland Zero 2.0. SEVAS: NRW.Mobidrom GmbH, Datenlizenz Deutschland Zero 2.0.
