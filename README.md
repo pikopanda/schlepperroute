@@ -1,4 +1,4 @@
-# Schlepperroute
+# GrünSpur
 
 Routenplaner und Navigation für landwirtschaftliche Fahrzeuge. Läuft im Browser auf Rechner, Tablet und Handy, ohne Installation und ohne API-Schlüssel.
 
@@ -42,19 +42,33 @@ Für Handy und Tablet muss der Ordner auf einem Webspace mit **HTTPS** liegen (z
 - Verbote für nur eine Fahrtrichtung werden berücksichtigt.
 - Fehlende Verbote kannst du selbst eintragen: auf die Straße tippen, „Straße hier für mich sperren“. Die Sperre bleibt auf dem Gerät.
 
+## Sperrungen
+
+Eine GitHub-Aufgabe (`.github/workflows/sperrungen.yml`) sammelt stündlich offene Meldungen (`sammler/`) und legt sie im Zweig `daten` ab. Die App lädt nur diese eine Datei, ohne Anmeldung. Gespeichert werden Straße, Art, Zeitraum, Lage und Restmaße, keine Ansprechpartner. Die Daten sind vereinfacht und auf etwa 1 m gerundet.
+
+| Quelle | Lizenz |
+|---|---|
+| [Stadt Dortmund](https://open-data.dortmund.de) | dl-de/zero-2-0 |
+| [Stadt Herne](https://geodaten.herne.de) | dl-de/zero-2-0 |
+| [Stadt Münster](https://opendata.stadt-muenster.de/dataset/baustellen) | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
+| [Freistaat Sachsen, SPERRINFOSYS](https://www.list.sachsen.de) | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
+| [Schleswig-Holstein und Niedersachsen](https://dienste.gdi-sh.de) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+Baustellen aus OpenStreetMap gelten überall. Mit eigenem TomTom-Schlüssel kommen weitere Meldungen dazu. Sperrungen werden beim Planen und alle 5 Minuten während der Navigation geprüft.
+
 ## Grenzen
 
 - SEVAS gibt es nur für NRW, und nicht jede Gemeinde meldet dort (Ende 2026 z. B. nicht Olfen, Datteln und Selm). Bekannte Lücken stehen in `js/corrections.js` und gelten für alle Nutzer.
 - Auch SEVAS ersetzt die Schilder nicht. In anderen Bundesländern beruht die Prüfung allein auf OpenStreetMap.
 
 - Die Prüfung ist nur so gut wie OpenStreetMap. Nicht eingetragene Schilder kennt die App nicht. Kleine Brücken ohne Traglastangabe werden als Warnung gezeigt.
-- Straßensperrungen: Ohne Schlüssel nur Baustellen aus OpenStreetMap. Mit eigenem TomTom-Schlüssel auch aktuelle Meldungen (`js/closures.js`), beim Planen und alle 5 Minuten während der Navigation. Nicht jede Sperrung ist gemeldet.
-- Verkehr.NRW wird bewusst nicht benutzt: Die Nutzungsbedingungen erlauben keine abgeleiteten Produkte. Dieselben Landesdaten gibt es frei lizenziert in der Mobilithek, aber nur mit Anbieterkonto.
+- Nicht jede Sperrung ist gemeldet. In Nordrhein-Westfalen liefern bisher nur Dortmund, Herne und Münster offene Meldungen.
+- Verkehr.NRW wird bewusst nicht benutzt: Die Nutzungsbedingungen erlauben keine abgeleiteten Produkte. Dieselben Landesdaten gibt es frei lizenziert in der Mobilithek, aber nur mit Konto.
 - Genehmigte Strecken für Übermaß sind nicht enthalten.
 - Google Maps übernimmt keine fertigen Routen. Der Link gibt bis zu 9 Zwischenpunkte weiter, wahlweise in Etappen mit dichteren Punkten und Prüfhalt dazwischen. Dazwischen rechnet Google selbst, Abweichungen sind möglich.
 
 ## Benutzte Dienste
 
-Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), api.tomtom.com (nur der Kartenausschnitt, nur mit eigenem Schlüssel), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
+Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), raw.githubusercontent.com (Sperrungen), api.tomtom.com (nur der Kartenausschnitt, nur mit eigenem Schlüssel), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
 
 Daten: © OpenStreetMap-Mitwirkende (ODbL). Gemeindegrenzen: Geobasis NRW, Datenlizenz Deutschland Zero 2.0. SEVAS: NRW.Mobidrom GmbH, Datenlizenz Deutschland Zero 2.0.

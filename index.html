@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Schlepperroute</title>
+<title>GrünSpur</title>
 <meta name="description" content="Routenplaner und Navigation für landwirtschaftliche Fahrzeuge">
 <meta name="theme-color" content="#173b2a">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/icon-32.png" sizes="32x32"><link rel="icon" href="icons/icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
 <link rel="stylesheet" href="css/app.css">
@@ -18,7 +18,7 @@
 <main id="panel" class="half">
   <button id="handle" type="button" aria-label="Bedienfeld vergrößern oder verkleinern"><span></span></button>
   <header>
-    <h1>Schlepperroute</h1>
+    <h1><img src="icons/symbol.svg" alt="" width="38" height="38">Grün<span>Spur</span></h1>
     <button id="share" type="button" class="quiet" hidden>Aufs Handy schicken</button>
   </header>
 
@@ -66,10 +66,10 @@
           <input type="datetime-local" id="depart">
         </label>
         <p class="note">Zeitlich begrenzte Verbote werden für diese Fahrzeit geprüft.</p>
-        <label>TomTom-Schlüssel für aktuelle Sperrungen
+        <label>Zusätzliche Sperrungen von TomTom (freiwillig, eigener Schlüssel)
           <input id="trafficKey" type="password" autocomplete="off" spellcheck="false" maxlength="80">
         </label>
-        <p class="note">Kostenlos nach Anmeldung bei <a href="https://my.tomtom.com/keys" target="_blank" rel="noopener">my.tomtom.com/keys</a>. Der Schlüssel bleibt auf diesem Gerät. Beim Planen und während der Navigation geht der Kartenausschnitt an TomTom.</p>
+        <p class="note">Sperrungen aus offenen Daten sind immer dabei. Mehr Meldungen bekommst du mit einem kostenlosen Schlüssel von <a href="https://my.tomtom.com/keys" target="_blank" rel="noopener">my.tomtom.com/keys</a>. Der Schlüssel bleibt auf diesem Gerät. Beim Planen und während der Navigation geht der Kartenausschnitt an TomTom.</p>
         <label class="check"><input type="checkbox" id="dest"> Durch „Anlieger frei“ auch durchfahren (Anliegen vorhanden)</label>
         <label class="check"><input type="checkbox" id="priv"> Privatwege nutzen (Erlaubnis vorhanden)</label>
       </details>
@@ -78,7 +78,7 @@
     <button id="go" type="button" class="primary big">Route berechnen</button>
     <p id="progress" role="status" hidden></p>
     <section id="result" aria-live="polite" hidden></section>
-    <p class="foot">Kraftfahrstraßen (KFS, blau) und Autobahnen sind immer gesperrt. Rot markiert sind Straßen, die für Zugmaschinen verboten oder für dein Gespann zu schwach, zu niedrig oder zu schmal sind. Fehlt ein Verbot, tippe auf die Straße und sperre sie. Daten: © OpenStreetMap-Mitwirkende, SEVAS (NRW.Mobidrom), aktuelle Sperrungen: © TomTom. Fehlende Einträge sind möglich, die Beschilderung vor Ort gilt.</p>
+    <p class="foot">Kraftfahrstraßen (KFS, blau) und Autobahnen sind immer gesperrt. Rot markiert sind Straßen, die für Zugmaschinen verboten oder für dein Gespann zu schwach, zu niedrig oder zu schmal sind. Fehlt ein Verbot, tippe auf die Straße und sperre sie. Daten: © OpenStreetMap-Mitwirkende, SEVAS (NRW.Mobidrom), Sperrungen: <a href="https://github.com/pikopanda/schlepperroute#sperrungen" target="_blank" rel="noopener">Städte Dortmund, Herne, Münster (dl-de/by-2-0), Sachsen (dl-de/by-2-0), Schleswig-Holstein und Niedersachsen (CC BY 4.0), Daten vereinfacht</a>, auf Wunsch © TomTom. Fehlende Einträge sind möglich, die Beschilderung vor Ort gilt.</p>
   </div>
 </main>
 
