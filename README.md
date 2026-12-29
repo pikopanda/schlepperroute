@@ -49,10 +49,10 @@ Für Handy und Tablet muss der Ordner auf einem Webspace mit **HTTPS** liegen (z
 
 - Die Prüfung ist nur so gut wie OpenStreetMap. Nicht eingetragene Schilder kennt die App nicht. Kleine Brücken ohne Traglastangabe werden als Warnung gezeigt.
 - Baustellen, Sperrungen und genehmigte Strecken für Übermaß sind nicht enthalten.
-- Google Maps übernimmt keine fertigen Routen. Der Link setzt bis zu 9 Zwischenpunkte und schätzt die Abweichung.
+- Google Maps übernimmt keine fertigen Routen. Der Link gibt bis zu 9 Zwischenpunkte weiter, wahlweise in Etappen mit dichteren Punkten. Dazwischen rechnet Google selbst, Abweichungen sind möglich.
 
 ## Benutzte Dienste
 
-Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), routing.openstreetmap.de (nur beim Google-Vergleich). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
+Start, Ziel und Position (bei Neuberechnung) gehen an: brouter.de, Overpass (overpass-api.de, kumi.systems, private.coffee), sevas.nrw.de (Kartenausschnitt und Gemeindenamen, nur NRW), wfs.nrw.de (Gemeindegrenzen zum Kartenausschnitt, nur NRW), photon.komoot.io (Ortssuche), routing.openstreetmap.de (nur beim Google-Link). Karte: openfreemap.org. Kartenbibliothek: unpkg.com. Das sind kostenlose Gemeinschaftsdienste ohne Verfügbarkeitsgarantie. Für viele Nutzer sollte BRouter selbst betrieben werden.
 
 Daten: © OpenStreetMap-Mitwirkende (ODbL). Gemeindegrenzen: Geobasis NRW, Datenlizenz Deutschland Zero 2.0. SEVAS: NRW.Mobidrom GmbH, Datenlizenz Deutschland Zero 2.0.
