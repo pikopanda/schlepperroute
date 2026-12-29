@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Schlepperroute</title>
+<meta name="description" content="Routenplaner und Navigation für landwirtschaftliche Fahrzeuge">
+<meta name="theme-color" content="#173b2a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="map" aria-label="Karte"></div>
+
+<main id="panel" class="half">
+  <button id="handle" type="button" aria-label="Bedienfeld vergrößern oder verkleinern"><span></span></button>
+  <header>
+    <h1>Schlepperroute</h1>
+    <button id="share" type="button" class="quiet" hidden>Aufs Handy schicken</button>
+  </header>
+
+  <div id="scroll">
+    <section aria-label="Strecke">
+      <ol id="stops"></ol>
+      <div class="row">
+        <button id="addStop" type="button" class="quiet">+ Zwischenziel</button>
+        <button id="reverse" type="button" class="quiet">Richtung tauschen</button>
+      </div>
+    </section>
+
+    <section aria-label="Gespann">
+      <div class="vehicle">
+        <label class="grow">Gespann <select id="vehicle"></select></label>
+        <button id="editVehicle" type="button">Anpassen</button>
+      </div>
+      <div id="plate" class="plate" aria-live="polite"></div>
+      <p id="legal" class="note" hidden></p>
+    </section>
+
+    <section aria-label="Wegewahl">
+      <fieldset class="seg" id="pref">
+        <legend>Wegewahl</legend>
+        <label><input type="radio" name="pref" value="0"><span>Straße</span></label>
+        <label><input type="radio" name="pref" value="1"><span>Ausgewogen</span></label>
+        <label><input type="radio" name="pref" value="2"><span>Feldwege</span></label>
+      </fieldset>
+      <details>
+        <summary>Weitere Vorgaben</summary>
+        <label>Feldwege nutzen bis
+          <select id="grade">
+            <option value="1">Grad 1: asphaltiert oder betoniert</option>
+            <option value="2">Grad 2: fester Schotter</option>
+            <option value="3">Grad 3: teils befestigt</option>
+            <option value="4">Grad 4: überwiegend Erde, nur trocken</option>
+            <option value="5">Grad 5: unbefestigt</option>
+          </select>
+        </label>
+        <label>Abfahrt (leer = jetzt)
+          <input type="datetime-local" id="depart">
+        </label>
+        <p class="note">Zeitlich begrenzte Verbote werden für diese Fahrzeit geprüft.</p>
+        <label class="check"><input type="checkbox" id="dest"> Durch „Anlieger frei“ auch durchfahren (Anliegen vorhanden)</label>
+        <label class="check"><input type="checkbox" id="priv"> Privatwege nutzen (Erlaubnis vorhanden)</label>
+      </details>
+    </section>
+
+    <button id="go" type="button" class="primary big">Route berechnen</button>
+    <p id="progress" role="status" hidden></p>
+    <section id="result" aria-live="polite" hidden></section>
+    <p class="foot">Kraftfahrstraßen (KFS, blau) und Autobahnen sind immer gesperrt. Rot markiert sind Straßen, die für Zugmaschinen verboten oder für dein Gespann zu schwach, zu niedrig oder zu schmal sind. Fehlt ein Verbot, tippe auf die Straße und sperre sie. Daten: © OpenStreetMap-Mitwirkende, SEVAS (NRW.Mobidrom). Fehlende Einträge sind möglich, die Beschilderung vor Ort gilt.</p>
+  </div>
+</main>
+
+<div id="nav" hidden>
+  <div id="navTop">
+    <div id="navArrow"></div>
+    <div class="grow"><strong id="navDist"></strong><span id="navText"></span></div>
+  </div>
+  <div id="navWarn" hidden></div>
+  <button id="recenter" type="button" hidden>Zentrieren</button>
+  <div id="navBottom">
+    <div class="grow"><strong id="navEta"></strong><span id="navRest"></span></div>
+    <button id="navVoice" type="button" aria-pressed="true">Ton an</button>
+    <button id="navStop" type="button" class="stop">Beenden</button>
+  </div>
+</div>
+
+<dialog id="vehicleDialog">
+  <form method="dialog" id="vehicleForm">
+    <h2>Gespann anpassen</h2>
+    <p class="note">Werte aus Fahrzeugschein oder Wiegung eintragen, jeweils für das komplette Gespann im beladenen Zustand.</p>
+    <label>Bezeichnung <input name="name" required maxlength="40"></label>
+    <div class="grid">
+      <label>Höhe (m) <input name="height" inputmode="decimal" required></label>
+      <label>Breite (m) <input name="width" inputmode="decimal" required></label>
+      <label>Länge (m) <input name="length" inputmode="decimal" required></label>
+      <label>Gesamtgewicht (t) <input name="weight" inputmode="decimal" required></label>
+      <label>Zulässige Gesamtmasse des Zuges (t) <input name="gross" inputmode="decimal" required></label>
+      <label>Schwerstes Einzelfahrzeug (t) <input name="single" inputmode="decimal" required></label>
+      <label>Höchste Achslast (t) <input name="axle" inputmode="decimal" required></label>
+      <label>Geschwindigkeit (km/h) <input name="vmax" inputmode="numeric" required></label>
+    </div>
+    <label class="check"><input type="checkbox" name="perVehicle"> Bei Gewichtsschildern das schwerste Einzelfahrzeug ansetzen</label>
+    <p class="note">Die zulässige Gesamtmasse (Schlepper und Anhänger laut Fahrzeugschein) zählt bei Verboten nach Zeichen 253 mit Massenangabe, auch bei leerer Fahrt.</p>
+    <p class="note">Aus: Das ganze Gespann zählt. Das ist bei Brücken die sichere Wahl. An: Zeichen 262 gilt bei Zügen je Einzelfahrzeug, dadurch sind mehr Strecken möglich.</p>
+    <p id="vehicleError" class="error" role="alert" hidden></p>
+    <div class="row">
+      <button value="delete" type="button" id="deleteVehicle" class="quiet danger">Löschen</button>
+      <span class="grow"></span>
+      <button type="button" id="cancelVehicle">Abbrechen</button>
+      <button type="button" id="saveVehicle" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="googleDialog">
+  <h2>In Google Maps öffnen</h2>
+  <div id="googleBody"></div>
+  <div class="row"><span class="grow"></span><button type="button" id="closeGoogle">Schließen</button></div>
+</dialog>
+
+<div id="toast" role="alert" hidden></div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
