@@ -2,6 +2,8 @@
 // 1. Offene Daten von Ländern und Städten, stündlich gesammelt (sammler/). Das geht für alle, ohne Anmeldung.
 // 2. Auf Wunsch zusätzlich TomTom mit eigenem Schlüssel.
 // Baustellen mit Sperrung aus OpenStreetMap lädt restrictions.js, das geht ohne Schlüssel.
+import { QUELLEN, sieben } from '../sammler/quellen.js';
+
 const URL_ = 'https://api.tomtom.com/traffic/services/5/incidentDetails';
 const FIELDS = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,startTime,endTime,from,to,roadNumbers}}}';
 const MAX_AREA = 9000; // km², erlaubt sind 10.000 je Abfrage
@@ -45,7 +47,46 @@ export function openItems(e, sources) {
   if (e.flaechen?.length) return [{ id, tags, poly: e.flaechen, coords: e.flaechen.reduce((a, b) => (b.length > a.length ? b : a)) }];
   return (e.linien || []).map((coords, i) => ({ id: `${id}/${i}/${coords[0]}`, tags, coords, tol: 12 }));
 }
+const within = (ring, [x, y]) => {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i], [bx, by] = ring[j];
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) hit = !hit;
+  }
+  return hit;
+};
+/** Liefert die Quelle Meldungen für diesen Ort? */
+export const covers = (q, p) => (q.umriss ? within(q.umriss, p) : p[0] >= q.box[0] && p[0] <= q.box[2] && p[1] >= q.box[1] && p[1] <= q.box[3]);
+const touches = (q, [w, s, e, n]) => {
+  for (let i = 0; i <= 10; i++) for (let j = 0; j <= 10; j++) if (covers(q, [w + ((e - w) * i) / 10, s + ((n - s) * j) / 10])) return true;
+  return q.umriss.some((p) => p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n);
+};
+const direct = new Map();
+/** Quellen, die nur der Browser erreicht. Gefragt wird nur nach dem Kartenausschnitt, auf 0,1 Grad vergröbert. */
+async function loadDirect(q, bbox) {
+  const old = direct.get(q.id);
+  if (old && contains(old.bbox, bbox) && Date.now() - old.at < 10 * 60e3) return old;
+  const info = { id: q.id, name: q.name, lizenz: q.lizenz, link: q.link, box: q.box, umriss: q.umriss };
+  try {
+    const [w, s, e, n] = bbox, wide = [Math.floor(w * 10) / 10, Math.floor(s * 10) / 10, Math.ceil(e * 10) / 10, Math.ceil(n * 10) / 10];
+    const cut = `&bbox=${[wide[1], wide[0], wide[3], wide[2]].map((v) => v.toFixed(1)).join(',')},urn:ogc:def:crs:EPSG::4326`;
+    const lists = await Promise.all(q.urls.map(async (u) => {
+      const res = await fetch(u + cut, { signal: AbortSignal.timeout(12000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return q.lies(await res.json());
+    }));
+    const sources = new Map([[q.id, info]]);
+    const got = { bbox: wide, at: Date.now(), source: { ...info, stand: new Date().toISOString() }, items: sieben(lists.flat()).flatMap((x) => openItems({ ...x, q: q.id }, sources)) };
+    direct.set(q.id, got);
+    return got;
+  } catch (err) { console.warn(q.name, err.message); return { source: { ...info, failed: true }, items: [] }; }
+}
 async function loadOpen(bbox) {
+  const [all, ...own] = await Promise.all([loadCollected(bbox), ...QUELLEN.filter((q) => q.direkt && touches(q, bbox)).map((q) => loadDirect(q, bbox))]);
+  const ok = all.state === 'ok' || own.some((o) => !o.source.failed);
+  return { state: ok ? 'ok' : 'failed', sources: [...all.sources, ...own.map((o) => o.source)], items: [...all.items, ...own.flatMap((o) => o.items)] };
+}
+async function loadCollected(bbox) {
   try {
     if (!open || Date.now() - open.loaded > 10 * 60e3) {
       const res = await fetch(OPEN_URL, { signal: AbortSignal.timeout(12000) });

@@ -1,6 +1,6 @@
 import { planRoute, planDetour } from './routing.js';
 import { conflicts, checkRoute } from './restrictions.js';
-import { loadClosures } from './closures.js';
+import { loadClosures, covers } from './closures.js';
 import { toGPX, toKML, download, planGoogle, nextStage } from './exports.js';
 import { Navigator, describe, roundDist } from './nav.js';
 import { dist, LineIndex, pointAt } from './geo.js';
@@ -388,14 +388,15 @@ async function showCoverage(r) {
 function closureNote(r) {
   const c = r.closures, clock = (t) => new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr';
   if (!c) return 'Straßensperrungen konnten nicht geprüft werden.';
-  const inBox = ([w, s, e, n]) => r.coords.some((p) => p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n);
-  const here = c.open.sources.filter((q) => inBox(q.box)), parts = here.map((q) => `${q.name} (${clock(q.stand)})`);
+  const here = c.open.sources.filter((q) => r.coords.some((p) => covers(q, p))), parts = here.filter((q) => !q.failed).map((q) => `${q.name} (${clock(q.stand)})`);
   if (c.state === 'ok') parts.push(`TomTom (${clock(c.at)})`);
   let text = parts.length ? `Straßensperrungen geprüft: ${parts.join(', ')} und Baustellen aus OpenStreetMap. Nicht jede Sperrung ist gemeldet.`
     : c.open.state === 'ok' ? 'Straßensperrungen: Für diese Gegend gibt es noch keine offenen Meldungen, nur Baustellen aus OpenStreetMap. Achte auf Umleitungsschilder.'
       : 'Aktuelle Straßensperrungen sind gerade nicht abrufbar, nur Baustellen aus OpenStreetMap sind geprüft.';
   const issue = { badkey: 'TomTom hat den Schlüssel abgelehnt.', limit: 'Das TomTom-Kontingent ist aufgebraucht.', failed: 'TomTom antwortet nicht.' }[c.state];
   if (issue) text += ' ' + issue;
+  const down = here.filter((q) => q.failed).map((q) => q.name);
+  if (down.length) text += ' Gerade nicht abrufbar: ' + down.join(', ') + '.';
   return text;
 }
 function renderResult() {
