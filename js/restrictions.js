@@ -1,0 +1,218 @@
+// Lädt Gewichts-, Achslast- und Maßbeschränkungen aus OpenStreetMap (Overpass)
+// und vergleicht sie mit dem Gespann.
+import { dist, bearing, lerp } from './geo.js';
+import { drivingBan, limitLevel, forDirection } from './rules.js';
+import { loadSevas } from './sevas.js';
+import { CORRECTIONS } from './corrections.js';
+
+const SERVERS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+
+const RULES = [
+  // [Tag, Fahrzeugfeld, Einheit, Text]
+  ['maxweight', 'weight', 't', 'Gewicht'],
+  // Zeichen 253 mit Massenangabe: Es zählt die zulässige Gesamtmasse samt Anhänger, auch bei leerer Fahrt.
+  ['maxweightrating', 'gross', 't', 'Zulässige Gesamtmasse'],
+  ['maxweightrating:hgv', 'gross', 't', 'Zeichen 253: zulässige Gesamtmasse'],
+  ['maxweight:hgv', 'gross', 't', 'Zeichen 253: zulässige Gesamtmasse'],
+  ['maxaxleload', 'axle', 't', 'Achslast'],
+  ['maxheight', 'height', 'm', 'Höhe'],
+  ['maxheight:physical', 'height', 'm', 'Höhe'],
+  ['maxwidth', 'width', 'm', 'Breite'],
+  ['maxwidth:physical', 'width', 'm', 'Breite'],
+  ['maxlength', 'length', 'm', 'Länge'],
+];
+
+/** "7,5 t" -> 7.5, "7500 kg" -> 7.5, "3.8 m" -> 3.8, "12'6\"" -> 3.81, "none" -> null */
+export function parseValue(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim().toLowerCase().replace(',', '.');
+  const ft = s.match(/^(\d+)'\s*(?:(\d+)")?$/);
+  if (ft) return (+ft[1] * 12 + +(ft[2] || 0)) * 0.0254;
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(t|kg|m|cm|st|lbs)?$/);
+  if (!m) return null;
+  const v = +m[1];
+  return { kg: v / 1000, cm: v / 100, st: v * 0.90718, lbs: v * 0.00045359 }[m[2]] ?? v;
+}
+
+const NO_ROAD = '^(footway|steps|corridor|pedestrian|construction|proposed|platform)$';
+const fmt = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+
+/** Liefert alle Konflikte eines Objekts mit dem Fahrzeug. dir: Fahrtrichtung relativ zur Linie, null = beide betrachten. */
+export function conflicts(raw, vehicle, dir = null) {
+  const out = [], tags = forDirection(raw, dir), official = tags.source === 'sevas';
+  if (tags.motorroad === 'yes') {
+    out.push({ kind: 'motorroad', sign: 'KFS', level: 'block', text: 'Kraftfahrstraße' });
+  }
+  if (tags.through === 'yes') {
+    out.push({ kind: 'ban', sign: 'Z 253', level: 'warn', text: 'Zeichen 253 für Durchgangsverkehr: land- und forstwirtschaftliche Fahrten sind in der Regel ausgenommen' });
+  }
+  const ban = drivingBan(tags, vehicle);
+  if (ban) out.push(ban);
+  for (const [key, field, unit, label] of RULES) {
+    if (tags[key] == null && tags[key + ':conditional'] == null) continue;
+    if (tags[key + ':agricultural'] === 'none') continue;
+    // Zeichen 262 gilt bei Zügen je Einzelfahrzeug. Standard ist trotzdem der ganze Zug (sicherer bei Brücken).
+    const own = key === 'maxweight' && vehicle.perVehicle ? vehicle.single : vehicle[field] ?? vehicle.weight;
+    const hit = limitLevel(parseValue(tags[key]), own, tags[key + ':conditional'], parseValue, vehicle);
+    if (!hit) continue;
+    const bridge = tags.bridge && tags.bridge !== 'no';
+    out.push({
+      kind: key, sign: `${fmt(hit.limit)} ${unit}`, unit, level: hit.level === 'destination' && !bridge ? 'destination' : 'block', bridge: !!bridge,
+      text: `${bridge ? 'Brücke: ' : ''}${label} max. ${fmt(hit.limit)} ${unit}, Gespann ${fmt(own)} ${unit}`,
+    });
+  }
+  if (official) for (const c of out) c.text += ' (amtlich, SEVAS)';
+  if (tags.source === 'local') for (const c of out) c.text += ' (von einem Fahrer gemeldet)';
+  // Fahrbahnbreite ist in OSM oft geschätzt und hat meist Bankett: erst bei deutlicher Unterschreitung sperren.
+  const w = parseValue(tags.width);
+  if (tags.highway && w !== null && w >= 1 && w < vehicle.width) {
+    out.push({
+      kind: 'width', sign: `${fmt(w)} m`, unit: 'm', level: w + 0.3 < vehicle.width ? 'block' : 'warn',
+      text: `Fahrbahn laut Karte ${fmt(w)} m breit, Gespann ${fmt(vehicle.width)} m`,
+    });
+  }
+  return out;
+}
+
+export function buildQuery([w, s, e, n]) {
+  const bb = [s, w, n, e].map((v) => v.toFixed(5)).join(',');
+  return `[out:json][timeout:50][bbox:${bb}];
+(way[highway][highway!~"${NO_ROAD}"][~"^(maxweight|maxweightrating|maxweightrating:hgv|maxaxleload|maxheight|maxheight:physical|maxwidth|maxwidth:physical|maxlength|width)$"~"^[0-9]"];
+way[highway][highway!~"${NO_ROAD}"][~"^(access|vehicle|motor_vehicle|motorcar|hgv|agricultural)$"~"(^|;)(no|destination|delivery|customers|permit|forestry)(;|$)"];
+way[highway][highway!~"${NO_ROAD}"][~"^(access|vehicle|motor_vehicle|motorcar|hgv|agricultural|maxweight|maxweightrating|maxaxleload|maxheight|maxwidth|maxlength)(:(hgv|forward|backward|conditional))+$"~"."];
+way[highway][highway!~"${NO_ROAD}"][~"^traffic_sign(:forward|:backward)?$"~"(250|251|253|260|257-58)"];
+way[highway][motorroad=yes];
+way[highway][bicycle_road=yes];
+node[highway!=elevator][~"^(maxweight|maxaxleload|maxheight|maxheight:physical|maxwidth|maxwidth:physical|maxlength)$"~"^[0-9]"];);
+out tags geom;`;
+}
+
+let cache = null;
+const contains = (o, i) => o[0] <= i[0] && o[1] <= i[1] && o[2] >= i[2] && o[3] >= i[3];
+
+async function query(url, body, signal) {
+  const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const json = await res.json();
+  // Overpass meldet Abbrüche mit Status 200 und "remark": dann wären die Daten unvollständig.
+  if (/error|timed out/i.test(json.remark || '')) throw new Error(json.remark);
+  return json.elements;
+}
+
+/** Server gestaffelt fragen: Der nächste startet bei Fehler oder nach 8 s ohne Antwort, die erste gute Antwort zählt. */
+function race(body, limit = 60000) {
+  return new Promise((resolve, reject) => {
+    const queue = [...SERVERS, ...SERVERS], ctl = new AbortController();
+    let open = 0, timer, last;
+    const finish = (fn, value) => { clearTimeout(timer); clearTimeout(end); fn(value); ctl.abort(); };
+    const end = setTimeout(() => finish(reject, last || new Error('Zeitüberschreitung')), limit);
+    const next = () => {
+      clearTimeout(timer);
+      const url = queue.shift();
+      if (!url) return;
+      open++;
+      query(url, body, ctl.signal).then((r) => finish(resolve, r), (e) => {
+        if (ctl.signal.aborted) return;
+        last = e; open--;
+        if (queue.length) { clearTimeout(timer); timer = setTimeout(next, queue.length < SERVERS.length ? 4000 : 300); } else if (!open) finish(reject, last);
+      });
+      if (queue.length) timer = setTimeout(next, 8000);
+    };
+    next();
+  });
+}
+
+/** Lädt alle Beschränkungen im Ausschnitt (OpenStreetMap und SEVAS). Wirft, wenn kein OSM-Server antwortet. */
+export async function loadRestrictions(bbox) {
+  if (cache && contains(cache.bbox, bbox) && Date.now() - cache.at < 3600e3) return cache.items;
+  let elements;
+  const official = loadSevas(bbox);
+  try { elements = await race(buildQuery(bbox)); } catch (err) {
+    throw new Error('Beschränkungen konnten nicht geladen werden (' + (err?.message || 'keine Antwort') + ')');
+  }
+  const items = elements.map((el) => ({
+    id: el.type + '/' + el.id, tags: el.tags || {},
+    coords: el.type === 'node' ? [[el.lon, el.lat]] : (el.geometry || []).filter(Boolean).map((p) => [p.lon, p.lat]),
+  })).filter((it) => it.coords.length);
+  const sevas = await official;
+  items.push(...sevas.items, ...CORRECTIONS);
+  items.sevas = sevas.state;
+  // Fehlt die amtliche Quelle, beim nächsten Mal erneut versuchen.
+  if (sevas.state !== 'failed') cache = { bbox, items, at: Date.now() };
+  return items;
+}
+/** Wie viele Meter eines Weges werden von der Route tatsächlich befahren? Reines Kreuzen zählt nicht. */
+export function overlap(coords, index) {
+  if (coords.length === 1) {
+    const hit = index.nearest(coords[0]);
+    return hit && hit.d < 3 ? { length: 1, total: 1, s: hit.s, end: hit.s, dir: null, at: coords[0], segs: [] } : null;
+  }
+  let length = 0, total = 0, first = null, end = 0, along = 0;
+  const segs = [];
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i], b = coords[i + 1], d = dist(a, b);
+    if (!d) continue;
+    total += d;
+    const n = Math.max(1, Math.ceil(d / 6)), dir = bearing(a, b);
+    let hits = 0;
+    for (let k = 0; k < n; k++) {
+      const p = lerp(a, b, (k + 0.5) / n);
+      const hit = index.nearest(p, dir, 25);
+      if (hit && hit.d < 3) {
+        hits++; end = Math.max(end, hit.s);
+        const turn = bearing(index.coords[hit.i], index.coords[hit.i + 1]) - dir;
+        along += Math.cos((turn * Math.PI) / 180) > 0 ? 1 : -1;
+        if (!first || hit.s < first.s) first = { s: hit.s, at: p };
+      }
+    }
+    if (hits) { length += (d * hits) / n; segs.push(i); }
+  }
+  return first ? { length, total, ...first, end, dir: along === 0 ? null : along > 0 ? 'forward' : 'backward', segs } : null;
+}
+
+/**
+ * Alle Konflikte, die auf der Route liegen.
+ * "Anlieger frei" gilt nur für Straßen, an denen Start, Ziel oder Zwischenziel liegt (auch über mehrere
+ * zusammenhängende Anliegerstraßen) oder ohne die der Punkt nicht erreichbar ist (needed). Reine Durchfahrt ist verboten.
+ */
+export function checkRoute(items, index, vehicle, endpoints = [], allowDestination = false, needed = new Set()) {
+  const found = [];
+  for (const it of items) {
+    if (!conflicts(it.tags, vehicle).length) continue;
+    const ov = overlap(it.coords, index);
+    if (!ov || ov.length < Math.min(10, ov.total * 0.5)) continue;
+    for (const c of conflicts(it.tags, vehicle, ov.dir)) {
+      found.push({ ...c, soft: c.level === 'destination', item: it, s: ov.s, end: ov.end, at: ov.at, segs: ov.segs, name: it.tags.name || it.tags.ref || '' });
+    }
+  }
+  const soft = found.filter((f) => f.soft), total = index.cum[index.cum.length - 1], served = new Set();
+  endpoints.forEach((p, i) => {
+    const s = i === 0 ? 0 : i === endpoints.length - 1 ? total : index.nearest(p)?.s ?? 0;
+    let lo = s - 60, hi = s + 60, grown = true;
+    while (grown) {
+      grown = false;
+      for (const f of soft) {
+        if (served.has(f) || f.s > hi + 30 || f.end < lo - 30) continue;
+        served.add(f); lo = Math.min(lo, f.s); hi = Math.max(hi, f.end); grown = true;
+      }
+    }
+  });
+  for (const f of soft) f.level = allowDestination || served.has(f) || needed.has(f.item.id) ? 'warn' : 'block';
+  return found.sort((a, b) => a.s - b.s);
+}
+
+/** Dieselbe Beschränkung steht oft in beiden Quellen und auf mehreren Teilstücken: nur einmal anzeigen. */
+export function dedupe(list) {
+  return list.filter((f, i) => !list.slice(0, i).some((p) => p.sign === f.sign && ((f.name && p.name === f.name) || dist(p.at, f.at) < 80)));
+}
+/** Sperrpunkte für BRouter: je einer in der Mitte der längsten bzw. befahrenen Teilstücke. */
+export function blockPoints(item, segs = [], max = 8) {
+  if (item.coords.length === 1) return [item.coords[0]];
+  const all = item.coords.slice(0, -1).map((a, i) => ({ i, d: dist(a, item.coords[i + 1]), used: segs.includes(i) }));
+  all.sort((a, b) => b.used - a.used || b.d - a.d);
+  return all.slice(0, max).map(({ i }) => lerp(item.coords[i], item.coords[i + 1], 0.5));
+}
