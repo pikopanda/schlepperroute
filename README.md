@@ -54,6 +54,8 @@ Eine GitHub-Aufgabe (`.github/workflows/sperrungen.yml`) sammelt stündlich offe
 | [Freistaat Sachsen, SPERRINFOSYS](https://www.list.sachsen.de) | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | [Schleswig-Holstein und Niedersachsen](https://dienste.gdi-sh.de) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
+Schleswig-Holstein und Niedersachsen sind vorbereitet, liefern aber noch nichts: Der dortige Server nimmt aus dem GitHub-Netz keine Verbindungen an (Stand Dezember 2026).
+
 Baustellen aus OpenStreetMap gelten überall. Mit eigenem TomTom-Schlüssel kommen weitere Meldungen dazu. Sperrungen werden beim Planen und alle 5 Minuten während der Navigation geprüft.
 
 ## Grenzen
