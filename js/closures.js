@@ -1,4 +1,6 @@
-// Aktuelle Straßensperrungen von TomTom. Der Nutzer trägt dafür seinen eigenen kostenlosen Schlüssel ein.
+// Aktuelle Straßensperrungen aus zwei Quellen:
+// 1. Offene Daten von Ländern und Städten, stündlich gesammelt (sammler/). Das geht für alle, ohne Anmeldung.
+// 2. Auf Wunsch zusätzlich TomTom mit eigenem Schlüssel.
 // Baustellen mit Sperrung aus OpenStreetMap lädt restrictions.js, das geht ohne Schlüssel.
 const URL_ = 'https://api.tomtom.com/traffic/services/5/incidentDetails';
 const FIELDS = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,startTime,endTime,from,to,roadNumbers}}}';
@@ -30,12 +32,40 @@ export function toItem(f) {
   const where = [(p.roadNumbers || []).join('/'), [p.from, p.to].filter(Boolean).join(' bis ')].filter(Boolean).join(', ');
   return {
     id: 'tomtom/' + (p.id || line[0].join()), coords: line.map((c) => [c[0], c[1]]), tol: 12, // Linien stammen aus einer anderen Karte
-    tags: { source: 'tomtom', closure: 'yes', name: 'Sperrung' + (where ? ' ' + where : ''), closure_from: p.startTime || '', closure_to: p.endTime || '' },
+    tags: { source: 'tomtom', source_name: 'TomTom', closure: 'yes', name: 'Sperrung' + (where ? ' ' + where : ''), closure_from: p.startTime || '', closure_to: p.endTime || '' },
   };
 }
 
-/** Liefert { state: 'ok' | 'nokey' | 'badkey' | 'limit' | 'failed', items, at }. Wirft nie: Ohne Sperrungen wird trotzdem geplant. */
+const OPEN_URL = 'https://raw.githubusercontent.com/pikopanda/schlepperroute/daten/sperrungen.json';
+let open = null;
+/** Ein Eintrag der Sammeldatei als Prüfobjekte: je Linie eines, Flächen zusammen. */
+export function openItems(e, sources) {
+  const src = sources.get(e.q), tags = { source: 'open', source_name: src?.name || 'offene Daten', closure: e.art, name: e.name, closure_from: e.von, closure_to: e.bis, rest_width: e.breite, rest_height: e.hoehe, rest_weight: e.gewicht, at_times: e.zeitweise };
+  const id = `open/${e.q}/${e.name}/${e.von}`;
+  if (e.flaechen?.length) return [{ id, tags, poly: e.flaechen, coords: e.flaechen.reduce((a, b) => (b.length > a.length ? b : a)) }];
+  return (e.linien || []).map((coords, i) => ({ id: `${id}/${i}/${coords[0]}`, tags, coords, tol: 12 }));
+}
+async function loadOpen(bbox) {
+  try {
+    if (!open || Date.now() - open.loaded > 10 * 60e3) {
+      const res = await fetch(OPEN_URL, { signal: AbortSignal.timeout(12000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json(), sources = new Map(j.quellen.map((q) => [q.id, q]));
+      open = { loaded: Date.now(), quellen: j.quellen, items: j.sperrungen.flatMap((e) => openItems(e, sources)) };
+    }
+  } catch (e) { console.warn('Offene Sperrungen', e.message); if (!open) return { state: 'failed', items: [], sources: [] }; }
+  const [w, s, e, n] = bbox, hit = (c) => c[0] >= w && c[0] <= e && c[1] >= s && c[1] <= n;
+  return { state: 'ok', sources: open.quellen, items: open.items.filter((it) => it.coords.some(hit) || it.poly?.some((r) => r.some(hit))) };
+}
+
+/** Beide Quellen zusammen. Wirft nie: Ohne Sperrungen wird trotzdem geplant. */
 export async function loadClosures(bbox, key) {
+  const [o, t] = await Promise.all([loadOpen(bbox), loadTomTom(bbox, key)]);
+  return { state: t.state, at: t.at, open: { state: o.state, sources: o.sources }, items: [...o.items, ...t.items] };
+}
+
+/** Liefert { state: 'ok' | 'nokey' | 'badkey' | 'limit' | 'failed', items, at }. Wirft nie: Ohne Sperrungen wird trotzdem geplant. */
+async function loadTomTom(bbox, key) {
   if (!key) return { state: 'nokey', items: [] };
   if (cache && cache.key === key && contains(cache.bbox, bbox) && Date.now() - cache.at < FRESH) return cache;
   try {

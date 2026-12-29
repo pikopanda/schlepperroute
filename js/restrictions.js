@@ -51,12 +51,24 @@ function closed(tags, vehicle) {
   const until = to ? ` bis ${day(to)}` : !live && tags.opening_date && !opened ? ` bis etwa ${tags.opening_date}` : '';
   return [{
     kind: 'closure', sign: '', level: opened ? 'warn' : 'block',
-    text: live ? `Straße gesperrt${until} (aktuelle Meldung, TomTom)` : opened ? 'Laut OpenStreetMap Baustelle, sollte inzwischen fertig sein' : `Straße wegen Bauarbeiten gesperrt${until} (OpenStreetMap)`,
+    text: live ? `Straße gesperrt${until} (Meldung: ${tags.source_name})` : opened ? 'Laut OpenStreetMap Baustelle, sollte inzwischen fertig sein' : `Straße wegen Bauarbeiten gesperrt${until} (OpenStreetMap)`,
   }];
+}
+
+/** Baustelle mit Durchfahrt: ein Hinweis, oder ein Hindernis, wenn das Gespann nicht durch die Restbreite, -höhe oder Traglast passt. */
+function narrowed(tags, vehicle) {
+  if (!closed(tags, vehicle).length) return [];
+  const tight = [['rest_width', 'width', 'm', 'Restbreite'], ['rest_height', 'height', 'm', 'Höhe'], ['rest_weight', 'weight', 't', 'Gewicht']]
+    .find(([key, field]) => tags[key] && vehicle[field] > tags[key]);
+  const until = tags.closure_to ? ` bis ${day(tags.closure_to)}` : '', from = `(Meldung: ${tags.source_name})`;
+  if (!tight) return [{ kind: 'closure', sign: '', level: 'warn', text: tags.at_times ? `Zeitweise gesperrt${until}, Uhrzeiten vor Ort beachten ${from}` : `Baustelle${until}, Fahrbahn eingeschränkt${tags.rest_width ? `, Restbreite ${fmt(tags.rest_width)} m` : ''} ${from}` }];
+  const [key, field, unit, label] = tight;
+  return [{ kind: 'closure', sign: `${fmt(tags[key])} ${unit}`, unit, level: 'block', text: `Baustelle${until}: ${label} ${fmt(tags[key])} ${unit}, Gespann ${fmt(vehicle[field])} ${unit} ${from}` }];
 }
 
 /** Liefert alle Konflikte eines Objekts mit dem Fahrzeug. dir: Fahrtrichtung relativ zur Linie, null = beide betrachten. */
 export function conflicts(raw, vehicle, dir = null) {
+  if (raw.closure === 'part') return narrowed(raw, vehicle);
   if (raw.closure === 'yes' || raw.highway === 'construction') return closed(raw, vehicle);
   const out = [], tags = forDirection(raw, dir), official = tags.source === 'sevas';
   if (tags.motorroad === 'yes') {
@@ -195,6 +207,32 @@ export function overlap(coords, index, tol = 3) {
   return first ? { length, total, ...first, end, dir: along === 0 ? null : along > 0 ? 'forward' : 'backward', segs } : null;
 }
 
+/** Längstes Stück der Route innerhalb gemeldeter Flächen. Eine berührte Einmündung ist zu kurz und zählt nicht. */
+export function inside(rings, index) {
+  const xs = rings.flat().map((p) => p[0]), ys = rings.flat().map((p) => p[1]), pad = 0.0005;
+  const [w, s, e, n] = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
+  const has = ([x, y]) => rings.some((r) => {
+    let c = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c;
+    return c;
+  });
+  const { coords, cum } = index;
+  let best = null, run = null;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i], b = coords[i + 1], d = cum[i + 1] - cum[i];
+    if (Math.max(a[0], b[0]) < w || Math.min(a[0], b[0]) > e || Math.max(a[1], b[1]) < s || Math.min(a[1], b[1]) > n) { run = null; continue; }
+    const k = Math.max(1, Math.ceil(d / 3));
+    for (let q = 0; q < k; q++) {
+      const p = lerp(a, b, (q + 0.5) / k), at = cum[i] + (d * (q + 0.5)) / k;
+      if (!has(p)) { if (run && at - run.end > 6) run = null; continue; }
+      run ||= { s: at, at: p, end: at, dir: null, segs: [] };
+      run.end = at; run.length = run.total = at - run.s;
+      if (!best || run.length > best.length) best = run;
+    }
+  }
+  return best;
+}
+
 /**
  * Alle Konflikte, die auf der Route liegen.
  * "Anlieger frei" gilt nur für Straßen, an denen Start, Ziel oder Zwischenziel liegt (auch über mehrere
@@ -204,8 +242,8 @@ export function checkRoute(items, index, vehicle, endpoints = [], allowDestinati
   const found = [];
   for (const it of items) {
     if (!conflicts(it.tags, vehicle).length) continue;
-    const ov = overlap(it.coords, index, it.tol);
-    if (!ov || ov.length < Math.min(it.tol ? 25 : 10, ov.total * 0.5)) continue;
+    const ov = it.poly ? inside(it.poly, index) : overlap(it.coords, index, it.tol);
+    if (!ov || ov.length < (it.poly ? 15 : Math.min(it.tol ? 25 : 10, ov.total * 0.5))) continue;
     for (const c of conflicts(it.tags, vehicle, ov.dir)) {
       found.push({ ...c, soft: c.level === 'destination', item: it, s: ov.s, end: ov.end, at: ov.at, segs: ov.segs, name: it.tags.name || it.tags.ref || (c.kind === 'closure' ? 'Baustelle' : '') });
     }

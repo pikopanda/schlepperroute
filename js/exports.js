@@ -8,7 +8,7 @@ export function toGPX(route, name) {
   const pt = (tag, p, extra = '') => `<${tag} lat="${p[1].toFixed(6)}" lon="${p[0].toFixed(6)}">${extra}</${tag}>`;
   // Nur der Track wird exportiert: Eine GPX-"Route" würden viele Navis neu berechnen und dabei verfälschen.
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="Schlepperroute" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="GrünSpur" xmlns="http://www.topografix.com/GPX/1/1">
 <metadata><name>${esc(name)}</name></metadata>
 ${route.warnings.map((w) => pt('wpt', w.at, `<name>${esc(w.title)}</name><desc>${esc(w.text)}</desc>`)).join('\n')}
 <trk><name>${esc(name)}</name><trkseg>

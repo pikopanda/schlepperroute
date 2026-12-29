@@ -384,6 +384,20 @@ async function showCoverage(r) {
   box.textContent = text; box.hidden = false;
 }
 
+/** Ehrlich sagen, woher die Sperrungen stammen und wo es keine Meldungen gibt. */
+function closureNote(r) {
+  const c = r.closures, clock = (t) => new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+  if (!c) return 'Straßensperrungen konnten nicht geprüft werden.';
+  const inBox = ([w, s, e, n]) => r.coords.some((p) => p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n);
+  const here = c.open.sources.filter((q) => inBox(q.box)), parts = here.map((q) => `${q.name} (${clock(q.stand)})`);
+  if (c.state === 'ok') parts.push(`TomTom (${clock(c.at)})`);
+  let text = parts.length ? `Straßensperrungen geprüft: ${parts.join(', ')} und Baustellen aus OpenStreetMap. Nicht jede Sperrung ist gemeldet.`
+    : c.open.state === 'ok' ? 'Straßensperrungen: Für diese Gegend gibt es noch keine offenen Meldungen, nur Baustellen aus OpenStreetMap. Achte auf Umleitungsschilder.'
+      : 'Aktuelle Straßensperrungen sind gerade nicht abrufbar, nur Baustellen aus OpenStreetMap sind geprüft.';
+  const issue = { badkey: 'TomTom hat den Schlüssel abgelehnt.', limit: 'Das TomTom-Kontingent ist aufgebraucht.', failed: 'TomTom antwortet nicht.' }[c.state];
+  if (issue) text += ' ' + issue;
+  return text;
+}
 function renderResult() {
   const r = route;
   const show = (at) => { if (innerWidth < 700) $('panel').className = 'peek'; map.flyTo({ center: at, zoom: 16 }); };
@@ -397,11 +411,7 @@ function renderResult() {
     check: [r.violations.length === 1 ? 'Route mit 1 fraglichen Stelle' : `Route mit ${r.violations.length} fraglichen Stellen`,
       (r.partial ? 'Die Suche wurde vorzeitig beendet, vielleicht gibt es noch eine bessere Route. ' : 'Einen Weg ohne diese Stellen habe ich nicht gefunden. ') + 'Laut Kartendaten passt dein Gespann dort nicht. Die Daten können falsch oder veraltet sein, vor Ort gilt das Schild.' + (r.violations.some((v) => v.bridge) ? ' Über eine Brücke nur fahren, wenn dort kein kleineres Gewicht steht als deines.' : '') + (r.violations.some((v) => v.kind === 'closure') ? ' Eine gesperrte Straße ließ sich nicht umfahren, erkundige dich vorher.' : '')],
   }[r.status];
-  const clock = r.closures?.at ? new Date(r.closures.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '';
-  const roads = { ok: `Straßensperrungen: Stand ${clock}, TomTom und OpenStreetMap.`,
-    badkey: 'Aktuelle Sperrungen fehlen: TomTom hat den Schlüssel abgelehnt. Bitte unter „Weitere Vorgaben“ prüfen.',
-    limit: 'Aktuelle Sperrungen fehlen: Das TomTom-Kontingent ist aufgebraucht.',
-    failed: 'Aktuelle Sperrungen fehlen: TomTom antwortet nicht.' }[r.closures?.state] || 'Straßensperrungen: nur Baustellen aus OpenStreetMap. Für aktuelle Meldungen unter „Weitere Vorgaben“ einen kostenlosen TomTom-Schlüssel eintragen.';
+  const roads = closureNote(r);
   const doubt = r.status === 'check', notes = r.warnings.filter((w) => !w.check);
   const act = (label, fn, cls = '') => el('button', { type: 'button', className: cls, textContent: label, onclick: fn });
   $('result').replaceChildren(
@@ -428,7 +438,7 @@ function renderResult() {
 $('share').onclick = async () => {
   const url = location.origin + location.pathname + '#r=' + b64.enc({ s: state.stops.filter((s) => s.p), v: vehicle(), o: state.options });
   try {
-    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'Schlepperroute', url });
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'GrünSpur', url });
     else { await navigator.clipboard.writeText(url); toast('Link kopiert. Auf dem Handy öffnen, dann ist die Route dort geladen.'); }
   } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht funktioniert.'); }
 };
@@ -549,7 +559,7 @@ function saveRide(on) {
 /** Unterwegs alle 5 Minuten: Gibt es neue Sperrungen auf der restlichen Strecke? */
 async function checkAhead() {
   const nav = navigator_, r = route;
-  if (!nav || rerouting || !trafficKey || !nav.last) return;
+  if (!nav || rerouting || !nav.last) return;
   const ahead = r.coords.slice(Math.max(0, r.cum.findIndex((s) => s >= nav.s) - 1)), xs = ahead.map((c) => c[0]), ys = ahead.map((c) => c[1]);
   const { items } = await loadClosures([Math.min(...xs) - 0.01, Math.min(...ys) - 0.01, Math.max(...xs) + 0.01, Math.max(...ys) + 0.01], trafficKey);
   if (navigator_ !== nav || route !== r || rerouting) return;

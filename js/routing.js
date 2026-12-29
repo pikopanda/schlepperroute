@@ -17,8 +17,13 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Der öffentliche Server bricht unter Last Anfragen ab oder bittet um Geduld: kurz warten und wiederholen. */
 async function patient(url, init, timeout) {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
-    const text = await res.text(), head = text.slice(0, 300);
+    let res, text;
+    try { res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) }); text = await res.text(); } catch (e) {
+      if (attempt >= 1) break; // zweimal keine Antwort: aufgeben
+      await pause(1500);
+      continue;
+    }
+    const head = text.slice(0, 300);
     const later = /retry later|too many/i.test(head) || res.status === 429;
     if (!later && !/watchdog|timeout/i.test(head) && ![502, 503, 504].includes(res.status)) return text;
     if (attempt < 3) await pause((later ? 5000 : 1500) * (attempt + 1));
@@ -243,9 +248,9 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
       const n = tries.get(v.item.id) || 0;
       tries.set(v.item.id, n + 1);
       // Dieselbe Sperre noch einmal zu setzen ändert nichts: einmal größer versuchen, danach aufgeben.
-      if (n > (v.kind === 'closure' ? 4 : 1)) continue;
+      if (n > (v.item.tags.closure ? 4 : 1)) continue;
       progress = true;
-      if (v.kind === 'closure') {
+      if (v.item.tags.closure) {
         // Die Meldung stammt oft aus einer anderen Karte: genau dort sperren, wo die Route die Sperrung befährt.
         if (!avoided.has(v.item.id)) avoided.set(v.item.id, v);
         const len = v.end - v.s;
@@ -258,7 +263,7 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
       // Benachbarte, ebenfalls unzulässige Wege gleich mitsperren, das spart Durchläufe.
       for (const it of relevant) {
         if (avoided.has(it.id) || nogos.length > MAX_NOGOS - 20) continue;
-        if (it.tags.closure !== 'yes' && dist(it.coords[0], v.at) < 400 && conflicts(it.tags, vehicle).some((c) => c.level === 'block')) {
+        if (!it.tags.closure && dist(it.coords[0], v.at) < 400 && conflicts(it.tags, vehicle).some((c) => c.level === 'block')) {
           avoided.set(it.id, null);
           block(it, [], 2);
         }
@@ -279,7 +284,7 @@ export async function planRoute({ points, vehicle, options, onProgress = () => {
   route.loadError = loadError?.message;
   route.violations = dedupe(violations);
   route.sevas = items?.sevas;
-  route.closures = closures ? { state: closures.state, at: closures.at } : null;
+  route.closures = closures ? { state: closures.state, at: closures.at, open: closures.open } : null;
   route.knownIds = new Set((route.found || []).map((f) => f.item.id));
   route.avoided = [...avoided.values()].filter((v) => v && !active.has(v.item.id) && !needed.has(v.item.id));
   route.warnings = [
