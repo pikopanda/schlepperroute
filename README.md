@@ -44,7 +44,7 @@ Für Handy und Tablet muss der Ordner auf einem Webspace mit **HTTPS** liegen (z
 
 ## Sperrungen
 
-Eine GitHub-Aufgabe (`.github/workflows/sperrungen.yml`) sammelt stündlich offene Meldungen (`sammler/`) und legt sie im Zweig `daten` ab. Die App lädt nur diese eine Datei, ohne Anmeldung. Gespeichert werden Straße, Art, Zeitraum, Lage und Restmaße, keine Ansprechpartner. Die Daten sind vereinfacht und auf etwa 1 m gerundet.
+Eine GitHub-Aufgabe (`.github/workflows/sperrungen.yml`) sammelt mehrmals täglich offene Meldungen (`sammler/`) und legt sie im Zweig `daten` ab. Geplant ist jede Stunde, tatsächlich startet GitHub die Aufgabe oft nur alle paar Stunden. Die App lädt nur diese eine Datei, ohne Anmeldung. Gespeichert werden Straße, Art, Zeitraum, Lage und Restmaße, keine Ansprechpartner. Die Daten sind vereinfacht und auf etwa 1 m gerundet.
 
 | Quelle | Lizenz |
 |---|---|
