@@ -89,7 +89,7 @@ export function conflicts(raw, vehicle, dir = null) {
     const bridge = tags.bridge && tags.bridge !== 'no';
     out.push({
       kind: key, sign: `${fmt(hit.limit)} ${unit}`, unit, level: hit.level === 'destination' && !bridge ? 'destination' : 'block', bridge: !!bridge,
-      text: `${bridge ? 'Brücke: ' : ''}${label} max. ${fmt(hit.limit)} ${unit}, Gespann ${fmt(own)} ${unit}`,
+      text: `${bridge ? 'Brücke: ' : tags.route === 'ferry' ? 'Fähre: ' : ''}${label} max. ${fmt(hit.limit)} ${unit}, Gespann ${fmt(own)} ${unit}`,
     });
   }
   if (official) for (const c of out) c.text += ' (amtlich, SEVAS)';
@@ -115,6 +115,7 @@ way[highway][highway!~"${NO_ROAD}"][~"^traffic_sign(:forward|:backward)?$"~"(250
 way[highway][motorroad=yes];
 way[highway=construction][construction!~"^(footway|cycleway|path|steps|pedestrian|platform|motorway|motorway_link)$"];
 way[highway][bicycle_road=yes];
+way[route=ferry][~"^(maxweight|maxweightrating|maxweightrating:hgv|maxaxleload|maxheight|maxwidth|maxlength)$"~"^[0-9]"];
 node[highway!=elevator][~"^(maxweight|maxaxleload|maxheight|maxheight:physical|maxwidth|maxwidth:physical|maxlength)$"~"^[0-9]"];);
 out tags geom;`;
 }

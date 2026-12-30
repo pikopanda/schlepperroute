@@ -1,5 +1,5 @@
 // Aktuelle Straßensperrungen aus zwei Quellen:
-// 1. Offene Daten von Ländern und Städten, stündlich gesammelt (sammler/). Das geht für alle, ohne Anmeldung.
+// 1. Offene Daten von Ländern und Städten, mehrmals täglich gesammelt (sammler/). Das geht für alle, ohne Anmeldung.
 // 2. Auf Wunsch zusätzlich TomTom mit eigenem Schlüssel.
 // Baustellen mit Sperrung aus OpenStreetMap lädt restrictions.js, das geht ohne Schlüssel.
 import { QUELLEN, sieben } from '../sammler/quellen.js';

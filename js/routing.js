@@ -133,6 +133,7 @@ export function advisories(route, restrictions, vehicle, maxGrade) {
       const known = bridges.some((b) => b.coords.some((c) => route.coords.slice(sec.from, sec.to + 1).some((p) => dist(p, c) < 3)));
       if (!known) add(s, 'Brücke ohne Traglastangabe', 'In OpenStreetMap ist keine Traglast eingetragen. Beschilderung vor Ort prüfen.');
     }
+    if (t.route === 'ferry') add(s, 'Fähre', 'Fährzeiten, zulässiges Gewicht und Länge vorher beim Betreiber prüfen.');
     const grade = +(t.tracktype || '').slice(5);
     if (grade > maxGrade) add(s, `Weg schlechter als gewünscht (Grad ${grade})`, 'Anders ist das Ziel nicht erreichbar.');
     if (/^(horrible|very_horrible|impassable)$/.test(t.smoothness || '')) add(s, 'Sehr schlechte Fahrbahn', 'Laut Karte kaum befahrbar.');
