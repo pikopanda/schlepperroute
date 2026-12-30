@@ -43,6 +43,8 @@ label > select, label > input:not([type=checkbox]):not([type=radio]) { display: 
 #panel header .quiet { color: #fff; }
 h1 img { display: inline-block; vertical-align: middle; margin-right: 10px; }
 h1 span { color: var(--yellow); }
+#panel header h1 { white-space: nowrap; flex: none; }
+#panel header .quiet { line-height: 1.15; }
 #scroll { overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 20px; flex: 1; }
 #handle { display: none; }
 .foot { font-size: 13px; color: var(--muted); }
